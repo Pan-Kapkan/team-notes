@@ -1,11 +1,13 @@
 // UI: sections, rendering, events. User text is inserted via textContent only.
 import {
   me, listMyNotes, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote,
-  listFolders, saveFolder, deleteFolder, listTeam, getProfile, updateProfile,
+  listFolders, saveFolder, deleteFolder, reorderFolders, setGeneralFolderName, listNoteVersions,
+  listTeam, getProfile, updateProfile,
   ApiError,
 } from './api.js';
 import { renderRich, toggleTodo } from './rich.js';
 import { createRichEditor } from './editor.js';
+import { icon } from './icons.js';
 import { initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenProfile, signOut } from './auth.js';
 import { isApiConfigured } from './config.js';
 
@@ -301,40 +303,40 @@ function updateClamps(container) {
   requestAnimationFrame(() => container.querySelectorAll('.note-body-wrap').forEach(updateClamp));
 }
 
-function noteMeta(note, prefix) {
-  const parts = [];
-  if (prefix) parts.push(prefix);
-  parts.push(formatDate(note.created_at));
-  if (note.updated_at && note.updated_at !== note.created_at) {
-    parts.push(`змінено ${formatDate(note.updated_at)}`);
-  }
-  return el('p', 'note-meta muted', parts.filter(Boolean).join(' · '));
+function iconButton(className, iconName, label) {
+  const button = el('button', className);
+  button.type = 'button';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.append(icon(iconName));
+  return button;
 }
 
+// Own note: a row with the ⋮⋮ handle outside the card on the left, and the card itself.
+// Buttons in the corner, left to right: edit, pin, public/private, menu.
 function renderMyNote(note) {
-  const card = el('article', `card note note-mine${note.pinned ? ' pinned' : ''}`);
-  card.dataset.id = note.id;
-  card.append(dragHandle(note, card));
+  const row = el('div', `note-row${note.pinned ? ' pinned' : ''}`);
+  row.dataset.id = note.id;
+  const card = el('article', `card note${note.pinned ? ' pinned' : ''}`);
   const head = el('div', 'note-head');
   head.append(el('h3', 'note-title', note.title || 'Без назви'));
-  const isPublic = note.visibility === 'public';
-  head.append(el('span', `badge ${isPublic ? 'badge-public' : 'badge-private'}`,
-    isPublic ? 'Публічна' : 'Прихована'), pinButton(note));
-  // In «Усі нотатки» a note in a folder shows the folder's name.
-  const folder = !state.folderId && folderOf(note);
-  card.append(head, noteMeta(note, folder ? `📁 ${folder.name}` : ''),
-    noteBody(note, (index, checked) => toggleCheck(note.id, index, checked)));
 
-  const actions = el('div', 'actions');
-  const edit = el('button', 'btn btn-ghost btn-small', 'Редагувати');
-  edit.type = 'button';
+  const tools = el('div', 'note-tools');
+  const edit = iconButton('note-btn', 'pencil', 'Редагувати');
   edit.addEventListener('click', () => openEditor(note));
-  const del = el('button', 'btn btn-danger btn-small', 'Видалити');
-  del.type = 'button';
-  del.addEventListener('click', () => removeNote(note, card));
-  actions.append(edit, del);
-  card.append(actions);
-  return card;
+  const isPublic = note.visibility === 'public';
+  const eye = iconButton(`note-btn eye-btn${isPublic ? ' is-public' : ''}`, isPublic ? 'eye' : 'eyeOff',
+    isPublic ? 'Публічна: бачать колеги. Натисніть, щоб приховати' : 'Прихована: бачите лише ви. Натисніть, щоб зробити публічною');
+  eye.addEventListener('click', () => toggleVisibility(note.id));
+  const more = iconButton('note-btn', 'kebab', 'Дії з нотаткою');
+  more.setAttribute('aria-haspopup', 'true');
+  more.addEventListener('click', () => openNoteMenu(note, more, row));
+  tools.append(edit, pinButton(note), eye, more);
+  head.append(tools);
+
+  card.append(head, noteBody(note, (index, checked) => toggleCheck(note.id, index, checked)));
+  row.append(dragHandle(note, row), card);
+  return row;
 }
 
 // Notes on a profile page: always public, author is the profile owner.
@@ -342,8 +344,77 @@ function renderProfileNote(note) {
   const card = el('article', 'card note');
   const head = el('div', 'note-head');
   head.append(el('h3', 'note-title', note.title || 'Без назви'));
-  card.append(head, noteMeta(note), noteBody(note));
+  card.append(head, noteBody(note));
   return card;
+}
+
+// ---------- Note menu (⋮) ----------
+
+let noteMenu = null;
+
+function closeNoteMenu() {
+  if (!noteMenu) return;
+  noteMenu.node.remove();
+  noteMenu.anchor.setAttribute('aria-expanded', 'false');
+  noteMenu = null;
+  document.removeEventListener('mousedown', outsideNoteMenu, true);
+  document.removeEventListener('keydown', noteMenuKey, true);
+}
+
+function outsideNoteMenu(event) {
+  if (noteMenu && !noteMenu.node.contains(event.target) && !noteMenu.anchor.contains(event.target)) closeNoteMenu();
+}
+
+function noteMenuKey(event) {
+  if (event.key === 'Escape') {
+    const anchor = noteMenu && noteMenu.anchor;
+    closeNoteMenu();
+    if (anchor) anchor.focus();
+  }
+}
+
+function openNoteMenu(note, anchor, row) {
+  const same = noteMenu && noteMenu.anchor === anchor;
+  closeNoteMenu();
+  if (same) return;
+  const node = el('div', 'tb-menu note-menu');
+  node.setAttribute('role', 'menu');
+  const del = el('button', 'tb-menu-item danger');
+  del.type = 'button';
+  del.setAttribute('role', 'menuitem');
+  del.append(icon('trash'), el('span', 'mi-label', 'Видалити'));
+  del.addEventListener('click', () => {
+    closeNoteMenu();
+    removeNote(note, row);
+  });
+  node.append(del);
+  document.body.append(node);
+  const box = anchor.getBoundingClientRect();
+  node.style.left = `${Math.max(8, Math.min(box.right - node.offsetWidth, window.innerWidth - node.offsetWidth - 8))}px`;
+  node.style.top = `${box.bottom + 4}px`;
+  anchor.setAttribute('aria-expanded', 'true');
+  noteMenu = { node, anchor };
+  document.addEventListener('mousedown', outsideNoteMenu, true);
+  document.addEventListener('keydown', noteMenuKey, true);
+  del.focus();
+}
+
+// The eye button: public <-> private, saved at once.
+async function toggleVisibility(id) {
+  const note = (state.myNotes || []).find((n) => n.id === id);
+  if (!note) return;
+  const before = note.visibility;
+  note.visibility = before === 'public' ? 'private' : 'public';
+  renderMyNotes();
+  try {
+    const saved = await saveNote({ id, title: note.title, body: note.body, visibility: note.visibility });
+    note.updated_at = saved.updated_at;
+  } catch (err) {
+    if (handleSessionError(err)) return;
+    note.visibility = before;
+    renderMyNotes();
+    setStatus($('my-status'), errorText(err), 'error');
+  }
 }
 
 // ---------- Team and profiles ----------
@@ -672,10 +743,19 @@ async function submitProfile(event) {
   }
 }
 
-// Notes of the open folder ('' = all notes), in the author's order.
+// The folder a note is shown in: its own folder, or '' («Загальні») when it has none
+// or its folder no longer exists.
+function noteFolderId(note) {
+  return note.folder_id && (state.folders || []).some((f) => f.id === note.folder_id) ? note.folder_id : '';
+}
+
+// Notes of the open folder, in the author's order.
 function visibleNotes() {
-  const notes = state.myNotes || [];
-  return state.folderId ? notes.filter((n) => n.folder_id === state.folderId) : notes;
+  return (state.myNotes || []).filter((n) => noteFolderId(n) === state.folderId);
+}
+
+function generalName() {
+  return (state.user && state.user.general_folder) || 'Загальні';
 }
 
 function renderMyNotes() {
@@ -683,19 +763,14 @@ function renderMyNotes() {
   const notes = visibleNotes();
   list.replaceChildren(...notes.map(renderMyNote));
   if (state.myNotes && notes.length === 0) {
-    list.append(el('p', 'empty muted', state.folderId
-      ? 'У цій папці поки порожньо. Створіть нотатку або перетягніть сюди наявну за ⋮⋮.'
-      : 'Тут поки порожньо. Створіть першу нотатку.'));
+    list.append(el('p', 'empty muted',
+      'Тут поки порожньо. Створіть нотатку або перетягніть сюди наявну за ⋮⋮.'));
   }
   updateClamps(list);
   renderFolders();
 }
 
 // ---------- Folders ----------
-
-function folderOf(note) {
-  return note.folder_id ? (state.folders || []).find((f) => f.id === note.folder_id) || null : null;
-}
 
 function setFolder(id) {
   state.folderId = id;
@@ -724,32 +799,155 @@ function folderTab(id, name, count) {
   const active = state.folderId === id;
   tab.classList.toggle('active', active);
   tab.setAttribute('aria-current', active ? 'true' : 'false');
-  tab.title = id ? `Папка «${name}»` : 'Усі нотатки. Перетягніть сюди нотатку, щоб вийняти її з папки';
+  tab.title = id
+    ? `Папка «${name}». Затисніть і перетягніть, щоб змінити порядок`
+    : 'Нотатки без папки';
   tab.append(el('span', 'folder-name', name));
   if (state.myNotes) tab.append(el('span', 'count', String(count)));
-  tab.addEventListener('click', () => setFolder(id));
+  tab.addEventListener('click', (event) => {
+    if (folderDragJustEnded) { event.preventDefault(); return; }
+    setFolder(id);
+  });
+  if (id) tab.addEventListener('pointerdown', (event) => startFolderDrag(event, tab));
   return tab;
 }
 
 function renderFolders() {
   const nav = $('folder-tabs');
+  if (folderDrag) return; // do not rebuild the strip under a dragged tab
   const notes = state.myNotes || [];
-  const tabs = [folderTab('', 'Усі нотатки', notes.length)];
+  const count = (id) => notes.filter((n) => noteFolderId(n) === id).length;
+  const tabs = [];
+  const addEdit = (folder) => {
+    const edit = el('button', 'folder-edit', '✎');
+    edit.type = 'button';
+    edit.title = folder ? 'Перейменувати або видалити папку' : 'Перейменувати';
+    edit.setAttribute('aria-label', `Змінити папку «${folder ? folder.name : generalName()}»`);
+    edit.addEventListener('click', () => openFolderDialog(folder));
+    tabs.push(edit);
+  };
+  tabs.push(folderTab('', generalName(), count('')));
+  if (state.folderId === '') addEdit(null);
   (state.folders || []).forEach((folder) => {
-    tabs.push(folderTab(folder.id, folder.name, notes.filter((n) => n.folder_id === folder.id).length));
-    if (state.folderId === folder.id) {
-      const edit = el('button', 'folder-edit', '✎');
-      edit.type = 'button';
-      edit.title = 'Перейменувати або видалити папку';
-      edit.setAttribute('aria-label', `Змінити папку «${folder.name}»`);
-      edit.addEventListener('click', () => openFolderDialog(folder));
-      tabs.push(edit);
-    }
+    tabs.push(folderTab(folder.id, folder.name, count(folder.id)));
+    if (state.folderId === folder.id) addEdit(folder);
   });
   const scroll = nav.scrollLeft;
   nav.replaceChildren(...tabs);
   nav.scrollLeft = scroll;
   renderFolderSelect();
+}
+
+// ---------- Reordering folders ----------
+
+// Mouse: press a folder tab and move it sideways. Touch: hold it for a moment, then move.
+let folderDrag = null;
+let folderDragJustEnded = false;
+const FOLDER_HOLD_MS = 350;
+
+function startFolderDrag(event, tab) {
+  if (event.button !== 0 || state.busy || folderDrag) return;
+  const touch = event.pointerType === 'touch';
+  const startX = event.clientX;
+  const startY = event.clientY;
+  let active = false;
+  let holdTimer = null;
+  let lastX = startX;
+  let scrollFrame = null;
+  const nav = $('folder-tabs');
+
+  function begin() {
+    active = true;
+    folderDrag = { tab };
+    tab.classList.add('dragging-folder');
+    document.body.classList.add('is-dragging');
+    nav.querySelectorAll('.folder-edit').forEach((n) => { n.hidden = true; });
+    if (touch && navigator.vibrate) navigator.vibrate(15);
+    scrollFrame = requestAnimationFrame(edgeScroll);
+  }
+
+  function move() {
+    const tabs = Array.from(nav.querySelectorAll('.folder-tab')).filter((t) => t.dataset.folder);
+    for (const other of tabs) {
+      if (other === tab) continue;
+      const box = other.getBoundingClientRect();
+      const middle = box.left + box.width / 2;
+      const isBefore = other.compareDocumentPosition(tab) & Node.DOCUMENT_POSITION_FOLLOWING;
+      if (isBefore && lastX < middle) other.before(tab);
+      else if (!isBefore && lastX > middle) other.after(tab);
+    }
+  }
+
+  function edgeScroll() {
+    const box = nav.getBoundingClientRect();
+    if (lastX < box.left + 40) nav.scrollLeft -= 8;
+    else if (lastX > box.right - 40) nav.scrollLeft += 8;
+    move();
+    scrollFrame = requestAnimationFrame(edgeScroll);
+  }
+
+  function onMove(e) {
+    if (e.pointerId !== event.pointerId) return;
+    lastX = e.clientX;
+    if (active) return; // edgeScroll() follows lastX every frame
+    const far = Math.hypot(e.clientX - startX, e.clientY - startY) > 6;
+    if (!far) return;
+    if (touch) cleanup(); // a swipe: let the strip scroll
+    else begin();
+  }
+
+  // While a touch drag is on, the strip must not scroll under the finger.
+  function blockTouch(e) {
+    if (active) e.preventDefault();
+  }
+
+  function noMenu(e) { e.preventDefault(); }
+
+  function cleanup() {
+    clearTimeout(holdTimer);
+    cancelAnimationFrame(scrollFrame);
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onEnd);
+    window.removeEventListener('pointercancel', onEnd);
+    window.removeEventListener('touchmove', blockTouch);
+    tab.removeEventListener('contextmenu', noMenu);
+  }
+
+  function onEnd(e) {
+    if (e.pointerId !== event.pointerId) return;
+    cleanup();
+    if (!active) return;
+    tab.classList.remove('dragging-folder');
+    document.body.classList.remove('is-dragging');
+    folderDrag = null;
+    folderDragJustEnded = true;
+    setTimeout(() => { folderDragJustEnded = false; }, 0);
+    const ids = Array.from(nav.querySelectorAll('.folder-tab')).map((t) => t.dataset.folder).filter(Boolean);
+    const before = (state.folders || []).map((f) => f.id);
+    if (ids.join() === before.join()) {
+      renderFolders();
+      return;
+    }
+    const byId = new Map((state.folders || []).map((f) => [f.id, f]));
+    const previous = state.folders;
+    state.folders = ids.map((id) => byId.get(id)).filter(Boolean);
+    renderFolders();
+    reorderFolders(ids).catch((err) => {
+      if (handleSessionError(err)) return;
+      state.folders = previous;
+      renderFolders();
+      setStatus($('my-status'), `Порядок папок не збережено. ${errorText(err)}`, 'error');
+    });
+  }
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onEnd);
+  window.addEventListener('pointercancel', onEnd);
+  if (touch) {
+    window.addEventListener('touchmove', blockTouch, { passive: false });
+    tab.addEventListener('contextmenu', noMenu);
+    holdTimer = setTimeout(begin, FOLDER_HOLD_MS);
+  }
 }
 
 // Folder picker in the note editor.
@@ -780,10 +978,14 @@ function folderWheel(event) {
 
 let folderEditing = null; // the folder open in the dialog, null = a new folder
 
-function openFolderDialog(folder = null) {
+let folderGeneral = false; // the dialog renames «Загальні»
+
+// folder: a folder to rename / delete, null = «Загальні» (rename only); isNew: a new folder.
+function openFolderDialog(folder = null, isNew = false) {
   folderEditing = folder;
-  $('folder-dialog-heading').textContent = folder ? 'Папка' : 'Нова папка';
-  $('folder-name').value = folder ? folder.name : '';
+  folderGeneral = !folder && !isNew;
+  $('folder-dialog-heading').textContent = isNew ? 'Нова папка' : 'Папка';
+  $('folder-name').value = folder ? folder.name : (folderGeneral ? generalName() : '');
   $('btn-delete-folder').hidden = !folder;
   setStatus($('folder-form-status'), '');
   setFolderFormBusy(false);
@@ -805,6 +1007,20 @@ async function submitFolder(event) {
   if (name.length > 50) return setStatus(status, 'Назва довша за 50 символів.', 'error');
   setFolderFormBusy(true);
   setStatus(status, 'Зберігаю…');
+  if (folderGeneral) {
+    try {
+      const saved = await setGeneralFolderName(name);
+      state.user = { ...state.user, general_folder: saved.name };
+      setFolderFormBusy(false);
+      $('folder-dialog').close();
+      renderFolders();
+    } catch (err) {
+      setFolderFormBusy(false);
+      if (handleSessionError(err)) { $('folder-dialog').close(); return; }
+      setStatus(status, errorText(err), 'error');
+    }
+    return;
+  }
   try {
     const saved = await saveFolder({ id: folderEditing?.id, name });
     setFolderFormBusy(false);
@@ -817,7 +1033,6 @@ async function submitFolder(event) {
       state.folders = [...folders, saved];
       setFolder(saved.id);
     }
-    setStatus($('my-status'), folderEditing ? 'Папку перейменовано.' : 'Папку створено.', 'ok');
   } catch (err) {
     setFolderFormBusy(false);
     if (handleSessionError(err)) {
@@ -833,7 +1048,7 @@ async function submitFolder(event) {
 async function removeFolder() {
   const folder = folderEditing;
   if (!folder || state.busy) return;
-  if (!confirm(`Видалити папку «${folder.name}»? Нотатки з неї не зникнуть, а залишаться в «Усі нотатки».`)) return;
+  if (!confirm(`Видалити папку «${folder.name}»? Нотатки з неї не зникнуть, а перейдуть у «${generalName()}».`)) return;
   setFolderFormBusy(true);
   setStatus($('folder-form-status'), 'Видаляю…');
   try {
@@ -843,7 +1058,6 @@ async function removeFolder() {
     state.folders = (state.folders || []).filter((f) => f.id !== folder.id);
     (state.myNotes || []).forEach((n) => { if (n.folder_id === folder.id) n.folder_id = ''; });
     setFolder('');
-    setStatus($('my-status'), 'Папку видалено. Її нотатки тепер без папки.', 'ok');
   } catch (err) {
     setFolderFormBusy(false);
     if (handleSessionError(err)) {
@@ -858,15 +1072,12 @@ async function removeFolder() {
 // and goes back if the server refuses.
 async function moveToFolder(id, folderId) {
   const note = (state.myNotes || []).find((n) => n.id === id);
-  if (!note || note.folder_id === folderId) return;
+  if (!note || noteFolderId(note) === folderId) return;
   const before = note.folder_id;
   note.folder_id = folderId;
   renderMyNotes();
-  const target = (state.folders || []).find((f) => f.id === folderId);
-  setStatus($('my-status'), 'Переміщую…');
   try {
     await moveNote(id, folderId);
-    setStatus($('my-status'), target ? `Нотатку переміщено в «${target.name}».` : 'Нотатку вийнято з папки.', 'ok');
   } catch (err) {
     if (handleSessionError(err)) return;
     note.folder_id = before;
@@ -951,10 +1162,9 @@ async function togglePin(id) {
   const pinned = !note.pinned;
   state.myNotes = placeNote(before, { ...note, pinned });
   renderMyNotes();
-  setStatus($('my-status'), pinned ? 'Закріплюю…' : 'Відкріплюю…');
   try {
     await setNotePinned(id, pinned);
-    setStatus($('my-status'), pinned ? 'Нотатку закріплено зверху.' : 'Нотатку відкріплено.', 'ok');
+    setStatus($('my-status'), '');
   } catch (err) {
     if (handleSessionError(err)) return;
     state.myNotes = before;
@@ -968,8 +1178,9 @@ async function togglePin(id) {
 // Drag a note by its handle (mouse or finger), or focus the handle and use ↑ / ↓.
 // Notes move only within their group: pinned among pinned, the rest among the rest.
 function dragHandle(note, card) {
-  const handle = el('button', 'drag-handle', '⋮⋮');
+  const handle = el('button', 'drag-handle');
   handle.type = 'button';
+  handle.append(icon('grip'));
   handle.title = 'Перетягніть, щоб змінити порядок (або ↑ / ↓)';
   handle.setAttribute('aria-label', 'Змінити порядок: перетягніть або натисніть стрілку вгору чи вниз');
   handle.addEventListener('pointerdown', (event) => startDrag(event, card, handle));
@@ -991,7 +1202,7 @@ function shiftNote(id, delta) {
   [visible[from], visible[to]] = [visible[to], visible[from]];
   applyVisibleOrder(visible);
   renderMyNotes();
-  $('my-list').querySelector(`.note[data-id="${CSS.escape(id)}"] .drag-handle`)?.focus();
+  $('my-list').querySelector(`.note-row[data-id="${CSS.escape(id)}"] .drag-handle`)?.focus();
   scheduleOrderSave();
 }
 
@@ -1014,10 +1225,10 @@ function scheduleOrderSave() {
 async function saveOrder() {
   const ids = (state.myNotes || []).map((n) => n.id);
   if (!ids.length) return;
-  setStatus($('my-status'), 'Зберігаю порядок…');
+
   try {
     await reorderNotes(ids);
-    setStatus($('my-status'), 'Порядок збережено.', 'ok');
+    setStatus($('my-status'), '');
   } catch (err) {
     if (handleSessionError(err)) return;
     setStatus($('my-status'), `Порядок не збережено. ${errorText(err)}`, 'error');
@@ -1025,30 +1236,38 @@ async function saveOrder() {
   }
 }
 
-function startDrag(event, card, handle) {
+function startDrag(event, row, handle) {
   if (event.button !== 0 || state.busy) return;
   event.preventDefault();
   const list = $('my-list');
-  const pinned = card.classList.contains('pinned');
-  const startOrder = Array.from(list.querySelectorAll('.note')).map((n) => n.dataset.id);
-  let originY = event.clientY;
+  const pinned = row.classList.contains('pinned');
+  const startOrder = Array.from(list.querySelectorAll('.note-row')).map((n) => n.dataset.id);
   let lastY = event.clientY;
   let lastX = event.clientX;
+  let moved = false;
   let dropFolder = null; // the folder tab under the pointer, if any
+  let dropBefore = undefined; // the row the note will go in front of (null = end of its group)
   let scrollTimer = null;
-  // Listen on window: moving the card in the DOM drops pointer capture on the handle.
-  card.classList.add('dragging');
+
+  // Only a copy of the ⋮⋮ handle follows the pointer; the note itself stays where it is.
+  const ghost = el('div', 'drag-ghost');
+  ghost.append(icon('grip'));
+  ghost.style.left = `${lastX}px`;
+  ghost.style.top = `${lastY}px`;
+  const line = el('div', 'drop-line');
+  line.hidden = true;
+  row.classList.add('dragging');
   document.body.classList.add('is-dragging');
+  document.body.append(ghost, line);
 
-  const peers = () => Array.from(list.querySelectorAll('.note'))
-    .filter((n) => n !== card && n.classList.contains('pinned') === pinned);
+  // Rows of the same group (pinned / not pinned) that the note can move between.
+  const peers = () => Array.from(list.querySelectorAll('.note-row'))
+    .filter((n) => n.classList.contains('pinned') === pinned);
 
-  // A folder tab under the pointer: dropping there moves the note into that folder.
   function folderUnder() {
-    const tabs = Array.from($('folder-tabs').querySelectorAll('.folder-tab'));
     const nav = $('folder-tabs').getBoundingClientRect();
     if (lastX < nav.left || lastX > nav.right) return null;
-    return tabs.find((tab) => {
+    return Array.from($('folder-tabs').querySelectorAll('.folder-tab')).find((tab) => {
       const box = tab.getBoundingClientRect();
       return lastX >= box.left && lastX <= box.right && lastY >= box.top - 4 && lastY <= box.bottom + 4;
     }) || null;
@@ -1059,31 +1278,39 @@ function startDrag(event, card, handle) {
     if (dropFolder) dropFolder.classList.remove('drop-target');
     dropFolder = tab;
     if (dropFolder) dropFolder.classList.add('drop-target');
-    card.classList.toggle('drop-ready', Boolean(dropFolder));
+    ghost.classList.toggle('over-folder', Boolean(dropFolder));
   }
 
   function update() {
+    ghost.style.left = `${lastX}px`;
+    ghost.style.top = `${lastY}px`;
     setDropFolder(folderUnder());
     if (dropFolder || lastY < stickyBottom()) {
-      card.style.transform = `translateY(${lastY - originY}px)`;
+      line.hidden = true;
+      dropBefore = undefined;
       return;
     }
-    // Swap with a neighbour once the pointer passes its middle.
-    for (const other of peers()) {
+    // The note goes in front of the first row whose middle is below the pointer.
+    const rows = peers();
+    let before = null;
+    for (const other of rows) {
       const box = other.getBoundingClientRect();
-      const middle = box.top + box.height / 2;
-      const isAbove = other.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING;
-      if ((isAbove && lastY < middle) || (!isAbove && lastY > middle)) {
-        const before = card.getBoundingClientRect().top;
-        if (isAbove) other.before(card); else other.after(card);
-        originY += card.getBoundingClientRect().top - before;
-      }
+      if (lastY < box.top + box.height / 2) { before = other; break; }
     }
-    card.style.transform = `translateY(${lastY - originY}px)`;
+    dropBefore = before;
+    const last = rows[rows.length - 1];
+    const ref = before || last;
+    if (!ref) { line.hidden = true; return; }
+    const box = ref.querySelector('.note').getBoundingClientRect();
+    const y = before ? box.top - 6 : box.bottom + 6;
+    line.hidden = false;
+    line.style.left = `${box.left}px`;
+    line.style.width = `${box.width}px`;
+    line.style.top = `${y - 1}px`;
   }
 
-  // Scroll the page while the note is held near the top or bottom edge,
-  // and the folder list while it is held near the list's left or right end.
+  // Scroll the page while the pointer is near the top or bottom edge,
+  // and the folder list while it is near the list's left or right end.
   function autoScroll() {
     const edge = 60;
     const top = stickyBottom();
@@ -1096,11 +1323,8 @@ function startDrag(event, card, handle) {
       if (lastX < box.left + 40) nav.scrollLeft -= 8;
       else if (lastX > box.right - 40) nav.scrollLeft += 8;
     }
-    if (dy) {
-      window.scrollBy(0, dy);
-      originY -= dy;
-      update();
-    }
+    if (dy && moved) window.scrollBy(0, dy);
+    if (moved) update();
     scrollTimer = requestAnimationFrame(autoScroll);
   }
   scrollTimer = requestAnimationFrame(autoScroll);
@@ -1109,7 +1333,8 @@ function startDrag(event, card, handle) {
     if (e.pointerId !== event.pointerId) return;
     lastY = e.clientY;
     lastX = e.clientX;
-    update();
+    if (!moved && Math.hypot(lastX - event.clientX, lastY - event.clientY) > 4) moved = true;
+    if (moved) update();
   }
 
   function onEnd(e) {
@@ -1118,17 +1343,25 @@ function startDrag(event, card, handle) {
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onEnd);
     window.removeEventListener('pointercancel', onEnd);
-    card.style.transform = '';
-    card.classList.remove('dragging', 'drop-ready');
+    ghost.remove();
+    line.remove();
+    row.classList.remove('dragging');
     document.body.classList.remove('is-dragging');
-    const target = e.type === 'pointerup' ? dropFolder : null;
+    const dropped = e.type === 'pointerup' && moved;
+    const target = dropped ? dropFolder : null;
     setDropFolder(null);
     if (target) {
-      renderMyNotes(); // back to the old order, then the note leaves for its folder
-      moveToFolder(card.dataset.id, target.dataset.folder);
+      moveToFolder(row.dataset.id, target.dataset.folder);
       return;
     }
-    const order = Array.from(list.querySelectorAll('.note')).map((n) => n.dataset.id);
+    if (!dropped || dropBefore === undefined || dropBefore === row) return;
+    if (dropBefore) dropBefore.before(row);
+    else {
+      const rows = peers();
+      const last = rows[rows.length - 1];
+      if (last && last !== row) last.after(row);
+    }
+    const order = Array.from(list.querySelectorAll('.note-row')).map((n) => n.dataset.id);
     if (order.join() === startOrder.join()) return;
     applyVisibleOrder(order);
     scheduleOrderSave();
@@ -1168,7 +1401,11 @@ let richEditor = null;
 
 function bodyEditor() {
   if (!richEditor) {
-    richEditor = createRichEditor($('note-body'), { labelId: 'note-body-label', onInput: updateCounter });
+    richEditor = createRichEditor($('note-body'), {
+      labelId: 'note-body-label',
+      onInput: updateCounter,
+      onHistory: openVersions,
+    });
   }
   return richEditor;
 }
@@ -1183,6 +1420,7 @@ function openEditor(note = null, statusText = '') {
   $('editor-heading').textContent = state.editingId ? 'Редагування нотатки' : 'Нова нотатка';
   $('note-title').value = note?.title || '';
   bodyEditor().setValue(note?.body || '');
+  bodyEditor().setHistoryEnabled(Boolean(state.editingId));
   // A new note goes into the open folder; an existing one shows its own folder.
   renderFolderSelect(note ? (note.folder_id || '') : state.folderId);
   const visibility = note?.visibility === 'public' ? 'public' : 'private';
@@ -1308,10 +1546,71 @@ async function removeNote(note, card) {
   }
 }
 
+// ---------- Version history ----------
+
+let versions = [];
+let versionIndex = -1;
+
+async function openVersions() {
+  const id = state.editingId;
+  if (!id) return;
+  versions = [];
+  versionIndex = -1;
+  $('versions-list').replaceChildren();
+  $('versions-preview').replaceChildren();
+  $('btn-versions-restore').disabled = true;
+  setStatus($('versions-status'), 'Завантаження…');
+  $('versions-dialog').showModal();
+  try {
+    const list = await listNoteVersions(id);
+    if (state.editingId !== id || !$('versions-dialog').open) return;
+    versions = list;
+    setStatus($('versions-status'), list.length ? '' :
+      'Попередніх версій ще немає. Вони з’являються, коли ви змінюєте й зберігаєте нотатку.');
+    $('versions-list').replaceChildren(...list.map((v, i) => {
+      const item = el('button', 'version-item');
+      item.type = 'button';
+      item.append(el('span', 'version-date', formatDate(v.created_at) || 'Без дати'),
+        el('span', 'version-title muted', v.title || 'Без назви'));
+      item.addEventListener('click', () => showVersion(i));
+      return item;
+    }));
+    if (list.length) showVersion(0);
+  } catch (err) {
+    if (handleSessionError(err)) { $('versions-dialog').close(); return; }
+    setStatus($('versions-status'), errorText(err), 'error');
+  }
+}
+
+function showVersion(index) {
+  versionIndex = index;
+  const v = versions[index];
+  $('versions-list').querySelectorAll('.version-item').forEach((item, i) => {
+    item.classList.toggle('active', i === index);
+    item.setAttribute('aria-pressed', String(i === index));
+  });
+  const preview = el('div', 'version-body');
+  preview.append(el('h3', 'note-title', v.title || 'Без назви'));
+  if (v.body) preview.append(renderRich(v.body, {}));
+  $('versions-preview').replaceChildren(preview);
+  $('btn-versions-restore').disabled = false;
+}
+
+// Puts the chosen version into the editor; it is saved only with «Зберегти».
+function restoreVersion() {
+  const v = versions[versionIndex];
+  if (!v) return;
+  $('note-title').value = v.title;
+  bodyEditor().setValue(v.body);
+  bodyEditor().setHistoryEnabled(Boolean(state.editingId));
+  updateCounter();
+  $('versions-dialog').close();
+  setStatus($('editor-status'), 'Версію відновлено в редакторі. Натисніть «Зберегти», щоб її залишити.', 'warn');
+}
+
 // ---------- Start ----------
 
 function bindEvents() {
-  $('btn-signout').addEventListener('click', handleSignOut);
   $('btn-other-account').addEventListener('click', handleSignOut);
   $('btn-retry').addEventListener('click', loadMe);
 
@@ -1319,7 +1618,15 @@ function bindEvents() {
     btn.addEventListener('click', () => selectTab(btn.dataset.tab));
   });
   $('btn-theme').addEventListener('click', toggleTheme);
-  $('btn-new-folder').addEventListener('click', () => openFolderDialog());
+  $('btn-new-folder').addEventListener('click', () => openFolderDialog(null, true));
+  $('btn-new-folder').replaceChildren(icon('folderPlus'));
+  $('btn-signout-profile').addEventListener('click', () => {
+    if (state.busy) return;
+    $('profile-dialog').close();
+    handleSignOut();
+  });
+  $('btn-versions-close').addEventListener('click', () => $('versions-dialog').close());
+  $('btn-versions-restore').addEventListener('click', restoreVersion);
   $('folder-form').addEventListener('submit', submitFolder);
   $('btn-cancel-folder').addEventListener('click', () => { if (!state.busy) $('folder-dialog').close(); });
   $('btn-delete-folder').addEventListener('click', removeFolder);
@@ -1337,7 +1644,6 @@ function bindEvents() {
   });
 
   $('btn-new-note').addEventListener('click', () => openEditor());
-  $('btn-reload-my').addEventListener('click', loadMyNotes);
   $('btn-reload-team').addEventListener('click', loadTeam);
   $('user-name').addEventListener('click', openProfileDialog);
   $('btn-avatar-upload').addEventListener('click', () => $('avatar-file').click());

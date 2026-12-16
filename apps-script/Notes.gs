@@ -83,6 +83,7 @@ function actionSaveNote_(user, payload) {
     }
 
     var row = findOwnNote_(user, id);
+    saveVersion_(user, row, note);
     updateRow_('Notes', row._row, {
       title: note.title,
       body: note.body,
@@ -173,6 +174,60 @@ function actionMoveNote_(user, payload) {
     row.folder_id = folderId;
     return toMyNote_(row);
   });
+}
+
+var VERSION_GAP_MS = 10 * 60 * 1000; // at most one saved version per note per 10 minutes
+var VERSIONS_LIST_MAX = 30;
+
+/**
+ * Before a note changes, keeps its previous title and body in NoteVersions, so the author
+ * can bring an older text back. Quick saves in a row (ticking checkboxes, re-saving)
+ * add one version per 10 minutes. Call inside withLock_.
+ */
+function saveVersion_(user, row, next) {
+  var title = cellText_(row.title);
+  var body = cellText_(row.body);
+  if (title === next.title && body === next.body) return;
+  var id = cellText_(row.id);
+  var latest = '';
+  readRowsIfAny_('NoteVersions').forEach(function (v) {
+    if (cellText_(v.note_id) === id && cellText_(v.created_at) > latest) latest = cellText_(v.created_at);
+  });
+  var savedAt = cellText_(row.updated_at) || nowIso_();
+  if (latest && new Date(savedAt).getTime() - new Date(latest).getTime() < VERSION_GAP_MS) return;
+  ensureSheet_('NoteVersions');
+  appendRow_('NoteVersions', {
+    id: newId_(),
+    note_id: id,
+    author_email: user.email,
+    title: title,
+    body: body,
+    created_at: savedAt
+  });
+}
+
+/**
+ * Action `listNoteVersions`: earlier versions of the author's own note, newest first
+ * (up to 30): [{id, title, body, created_at}]. created_at = when that text was saved.
+ */
+function actionListNoteVersions_(user, payload) {
+  var id = payload && typeof payload.id === 'string' ? payload.id : '';
+  if (!id) throw apiError_('VALIDATION', 'Missing note id');
+  findOwnNote_(user, id);
+  return readRowsIfAny_('NoteVersions')
+    .filter(function (v) {
+      return cellText_(v.note_id) === id && normalizeEmail_(v.author_email) === user.email;
+    })
+    .map(function (v) {
+      return {
+        id: cellText_(v.id),
+        title: cellText_(v.title),
+        body: cellText_(v.body),
+        created_at: cellText_(v.created_at)
+      };
+    })
+    .sort(byDateDesc_('created_at'))
+    .slice(0, VERSIONS_LIST_MAX);
 }
 
 /** The author's own non-deleted rows. */

@@ -3,35 +3,76 @@
 // The value is the plain-text markup from rich.js; the editor never reads or writes innerHTML.
 import {
   parseBlocks, blocksToMarkdown, listNumbers, parseInline, appendInline, inlineFromDom,
-  blockElement, safeHref, MAX_INDENT,
+  blockElement, safeHref, safeImageSrc, imageElement, MAX_INDENT, TEXT_COLORS,
 } from './rich.js';
+import { icon } from './icons.js';
 
-const ALLOWED_INLINE = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'CODE', 'A', 'BR']);
+const ALLOWED_INLINE = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'CODE', 'A', 'BR', 'SPAN', 'IMG']);
+const IMG_ATTRS = ['src', 'alt', 'loading', 'decoding', 'referrerpolicy'];
 const LIST_TYPES = new Set(['ul', 'ol', 'todo', 'quote']);
 const HISTORY_MAX = 200;
 
+const COLOR_NAMES = {
+  red: 'Червоний', orange: 'Помаранчевий', yellow: 'Жовтий', green: 'Зелений',
+  blue: 'Синій', purple: 'Фіолетовий', gray: 'Сірий',
+};
+
+const EMOJI = ['😀', '😂', '🙂', '😉', '😍', '🤔', '😎', '😅', '😢', '😡', '👍', '👎', '👏', '🙏', '💪', '🤝',
+  '🔥', '❤️', '❤️‍🔥', '⭐', '✅', '❌', '⚠️', '❗', '❓', '💡', '📌', '📎', '📅', '⏰', '🎉', '🚀',
+  '✍️', '📝', '📁', '🔗', '💬', '👀', '☕', '🏆'];
+
+// Toolbar, left to right. Items with `menu` open a list; every older command is still here.
+//   kind: 'text' (a letter) or an icon name. `split` = a separate ▾ button next to the main one.
 const TOOLBAR = [
-  { cmd: 'bold', label: 'Ж', title: 'Жирний (Ctrl+B)', cls: 'tb-bold' },
-  { cmd: 'italic', label: 'К', title: 'Курсив (Ctrl+I)', cls: 'tb-italic' },
-  { cmd: 'underline', label: 'П', title: 'Підкреслений (Ctrl+U)', cls: 'tb-underline' },
-  { cmd: 'strikeThrough', label: 'З', title: 'Закреслений', cls: 'tb-strike' },
-  { cmd: 'link', label: '🔗', title: 'Посилання (Ctrl+K)' },
-  null,
-  { block: 'h1', label: 'H1', title: 'Заголовок (# пробіл)' },
-  { block: 'h2', label: 'H2', title: 'Підзаголовок (## пробіл)' },
-  { block: 'h3', label: 'H3', title: 'Малий підзаголовок (### пробіл)' },
-  null,
-  { block: 'todo', label: '☑', title: 'Чеклист ([] пробіл)' },
-  { block: 'ul', label: '•', title: 'Маркований список (- пробіл)' },
-  { block: 'ol', label: '1.', title: 'Нумерований список (1. пробіл)' },
-  { block: 'quote', label: '❝', title: 'Цитата (> пробіл)' },
-  { cmd: 'hr', label: '―', title: 'Роздільник (---)' },
-  null,
-  { cmd: 'outdent', label: '⇤', title: 'Зменшити відступ (Shift+Tab)' },
-  { cmd: 'indent', label: '⇥', title: 'Збільшити відступ (Tab)' },
+  { id: 'style', text: 'T', title: 'Стиль тексту', menu: 'style' },
+  { id: 'bold', text: 'B', cls: 'tb-bold', title: 'Жирний (Ctrl+B)', cmd: 'bold', split: 'inline' },
+  { id: 'list', ico: 'list', title: 'Маркований список (- пробіл)', block: 'ul', split: 'lists' },
+  { id: 'color', text: 'A', cls: 'tb-color', title: 'Колір тексту', menu: 'color' },
+  { id: 'image', ico: 'image', title: 'Зображення за посиланням', cmd: 'image' },
+  { id: 'code', ico: 'code', title: 'Код', cmd: 'code' },
+  { id: 'emoji', ico: 'emoji', title: 'Емоджі', menu: 'emoji' },
+  { id: 'insert', ico: 'plus', title: 'Вставити', menu: 'insert' },
+  { id: 'link', ico: 'link', title: 'Посилання (Ctrl+K)', cmd: 'link' },
+  { id: 'undo', ico: 'undo', title: 'Скасувати (Ctrl+Z)', cmd: 'undo' },
+  { id: 'redo', ico: 'redo', title: 'Повторити (Ctrl+Y)', cmd: 'redo' },
+  { id: 'history', ico: 'history', title: 'Історія версій', cmd: 'history' },
+  { id: 'more', ico: 'more', title: 'Ще', menu: 'more' },
 ];
 
-export function createRichEditor(host, { labelId, onInput } = {}) {
+const MENUS = {
+  style: [
+    { label: 'Звичайний текст', block: 'p' },
+    { label: 'Заголовок', block: 'h1', cls: 'mi-h1' },
+    { label: 'Підзаголовок', block: 'h2', cls: 'mi-h2' },
+    { label: 'Малий підзаголовок', block: 'h3', cls: 'mi-h3' },
+    { label: 'Цитата', block: 'quote' },
+  ],
+  inline: [
+    { label: 'Жирний', hint: 'Ctrl+B', cmd: 'bold', cls: 'mi-bold' },
+    { label: 'Курсив', hint: 'Ctrl+I', cmd: 'italic', cls: 'mi-italic' },
+    { label: 'Підкреслений', hint: 'Ctrl+U', cmd: 'underline', cls: 'mi-underline' },
+    { label: 'Закреслений', cmd: 'strikeThrough', cls: 'mi-strike' },
+    { label: 'Код', cmd: 'code', cls: 'mi-code' },
+  ],
+  lists: [
+    { label: 'Маркований список', hint: '- ', block: 'ul' },
+    { label: 'Нумерований список', hint: '1. ', block: 'ol' },
+    { label: 'Чеклист', hint: '[] ', block: 'todo' },
+  ],
+  insert: [
+    { label: 'Роздільник', hint: '---', cmd: 'hr', ico: 'divider' },
+    { label: 'Цитата', hint: '> ', block: 'quote', ico: 'quote' },
+    { label: 'Зображення', cmd: 'image', ico: 'image' },
+    { label: 'Посилання', hint: 'Ctrl+K', cmd: 'link', ico: 'link' },
+  ],
+  more: [
+    { label: 'Збільшити відступ', hint: 'Tab', cmd: 'indent', ico: 'indent' },
+    { label: 'Зменшити відступ', hint: 'Shift+Tab', cmd: 'outdent', ico: 'outdent' },
+    { label: 'Очистити форматування', cmd: 'clear', ico: 'eraser' },
+  ],
+};
+
+export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
   const toolbar = document.createElement('div');
   toolbar.className = 'rich-toolbar';
   toolbar.setAttribute('role', 'toolbar');
@@ -46,24 +87,148 @@ export function createRichEditor(host, { labelId, onInput } = {}) {
   if (labelId) root.setAttribute('aria-labelledby', labelId);
   host.append(toolbar, root);
 
-  const buttons = [];
-  TOOLBAR.forEach((item) => {
-    if (!item) {
-      toolbar.append(Object.assign(document.createElement('span'), { className: 'tb-sep' }));
-      return;
-    }
+  const buttons = new Map(); // id -> main button
+  let historyEnabled = false;
+
+  function toolButton(item) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = `tb-btn ${item.cls || ''}`;
-    b.textContent = item.label;
+    if (item.text) b.textContent = item.text;
+    else b.append(icon(item.ico));
     b.title = item.title;
     b.setAttribute('aria-label', item.title);
+    if (item.menu) b.setAttribute('aria-haspopup', 'true');
     // Keep the selection in the editor when a button is pressed.
     b.addEventListener('mousedown', (e) => e.preventDefault());
-    b.addEventListener('click', () => runTool(item));
-    buttons.push(b);
-    toolbar.append(b);
+    b.addEventListener('click', () => {
+      if (item.menu) openMenu(item.menu, b);
+      else runTool(item);
+    });
+    return b;
+  }
+
+  TOOLBAR.forEach((item) => {
+    const b = toolButton(item);
+    buttons.set(item.id, b);
+    if (!item.split) {
+      toolbar.append(b);
+      return;
+    }
+    const group = document.createElement('span');
+    group.className = 'tb-group';
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'tb-btn tb-caret';
+    more.title = item.split === 'inline' ? 'Інше форматування' : 'Види списків';
+    more.setAttribute('aria-label', more.title);
+    more.setAttribute('aria-haspopup', 'true');
+    more.append(icon('chevron'));
+    more.addEventListener('mousedown', (e) => e.preventDefault());
+    more.addEventListener('click', () => openMenu(item.split, more));
+    buttons.set(`${item.id}-caret`, more);
+    group.append(b, more);
+    toolbar.append(group);
   });
+
+  // ---------- Menus ----------
+
+  let menu = null; // { node, anchor }
+
+  function closeMenu() {
+    if (!menu) return;
+    menu.node.remove();
+    menu.anchor.setAttribute('aria-expanded', 'false');
+    menu = null;
+    document.removeEventListener('mousedown', outsideMenu, true);
+  }
+
+  function outsideMenu(event) {
+    if (menu && !menu.node.contains(event.target) && !menu.anchor.contains(event.target)) closeMenu();
+  }
+
+  function openMenu(name, anchor) {
+    const same = menu && menu.anchor === anchor;
+    closeMenu();
+    if (same || root.contentEditable !== 'true') return;
+    ensureSelection();
+    const node = document.createElement('div');
+    node.className = `tb-menu tb-menu-${name}`;
+    node.setAttribute('role', 'menu');
+    node.addEventListener('mousedown', (e) => e.preventDefault());
+
+    if (name === 'color') {
+      TEXT_COLORS.forEach((color) => {
+        const sw = document.createElement('button');
+        sw.type = 'button';
+        sw.className = 'swatch';
+        sw.dataset.color = color;
+        sw.title = COLOR_NAMES[color];
+        sw.setAttribute('aria-label', COLOR_NAMES[color]);
+        sw.textContent = 'A';
+        sw.addEventListener('click', () => { closeMenu(); applyColor(color); });
+        node.append(sw);
+      });
+      const none = document.createElement('button');
+      none.type = 'button';
+      none.className = 'swatch swatch-none';
+      none.title = 'Без кольору';
+      none.setAttribute('aria-label', 'Без кольору');
+      none.textContent = 'A';
+      none.addEventListener('click', () => { closeMenu(); applyColor(''); });
+      node.append(none);
+    } else if (name === 'emoji') {
+      EMOJI.forEach((emoji) => {
+        const e = document.createElement('button');
+        e.type = 'button';
+        e.className = 'emoji-btn';
+        e.textContent = emoji;
+        e.addEventListener('click', () => {
+          closeMenu();
+          ensureSelection();
+          document.execCommand('insertText', false, emoji);
+        });
+        node.append(e);
+      });
+    } else {
+      MENUS[name].forEach((item) => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `tb-menu-item ${item.cls || ''}`;
+        row.setAttribute('role', 'menuitem');
+        if (item.ico) row.append(icon(item.ico));
+        const label = document.createElement('span');
+        label.className = 'mi-label';
+        label.textContent = item.label;
+        row.append(label);
+        if (item.hint) {
+          const hint = document.createElement('span');
+          hint.className = 'mi-hint';
+          hint.textContent = item.hint;
+          row.append(hint);
+        }
+        row.addEventListener('click', () => { closeMenu(); runTool(item); });
+        node.append(row);
+      });
+    }
+
+    document.body.append(node);
+    const box = anchor.getBoundingClientRect();
+    const width = node.offsetWidth;
+    node.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - width - 8))}px`;
+    node.style.top = `${box.bottom + 4}px`;
+    anchor.setAttribute('aria-expanded', 'true');
+    menu = { node, anchor };
+    document.addEventListener('mousedown', outsideMenu, true);
+  }
+
+  // The menu follows its button when the page scrolls (e.g. while the editor scrolls into view).
+  window.addEventListener('scroll', () => {
+    if (!menu) return;
+    const box = menu.anchor.getBoundingClientRect();
+    menu.node.style.top = `${box.bottom + 4}px`;
+  }, { passive: true });
+  window.addEventListener('resize', closeMenu);
 
   let history = [];
   let historyIndex = -1;
@@ -105,6 +270,7 @@ export function createRichEditor(host, { labelId, onInput } = {}) {
     history = [];
     historyIndex = -1;
     commit();
+    updateToolbar();
   }
 
   function blockNodes() {
@@ -241,7 +407,9 @@ export function createRichEditor(host, { labelId, onInput } = {}) {
       return;
     }
     const stray = Array.from(root.childNodes).some((n) => !(n.nodeType === Node.ELEMENT_NODE && n.classList.contains('blk')));
-    const messy = Array.from(root.querySelectorAll('.blk:not([data-type="hr"]) *')).some((n) => !ALLOWED_INLINE.has(n.tagName) || n.hasAttribute('style') || n.hasAttribute('class'));
+    const messy = Array.from(root.querySelectorAll('.blk:not([data-type="hr"]) *')).some((n) => !ALLOWED_INLINE.has(n.tagName) || n.hasAttribute('style') || n.hasAttribute('class')
+      || (n.tagName === 'SPAN' && !n.dataset.caret && !TEXT_COLORS.includes(n.dataset.color))
+      || (n.tagName === 'IMG' && !safeImageSrc(n.getAttribute('src'))));
     if (stray || messy) {
       const range = selectionRange();
       let marker = null;
@@ -273,13 +441,21 @@ export function createRichEditor(host, { labelId, onInput } = {}) {
       Array.from(root.querySelectorAll('.blk:not([data-type="hr"]) *')).reverse().forEach((n) => {
         if (n === marker) return;
         if (!ALLOWED_INLINE.has(n.tagName)) {
-          if (n.tagName === 'IMG' || n.tagName === 'SCRIPT' || n.tagName === 'STYLE') n.remove();
+          if (n.tagName === 'SCRIPT' || n.tagName === 'STYLE') n.remove();
           else n.replaceWith(...n.childNodes);
           return;
         }
         n.removeAttribute('class');
         n.removeAttribute('style');
-        if (n.tagName === 'A') {
+        if (n.tagName === 'IMG') {
+          if (!safeImageSrc(n.getAttribute('src'))) { n.remove(); return; }
+          Array.from(n.attributes).forEach((a) => { if (!IMG_ATTRS.includes(a.name)) n.removeAttribute(a.name); });
+        } else if (n.tagName === 'SPAN') {
+          const color = n.dataset.color;
+          if (!TEXT_COLORS.includes(color)) { n.replaceWith(...n.childNodes); return; }
+          Array.from(n.attributes).forEach((a) => n.removeAttribute(a.name));
+          n.dataset.color = color;
+        } else if (n.tagName === 'A') {
           const href = safeHref(n.getAttribute('href'));
           Array.from(n.attributes).forEach((a) => n.removeAttribute(a.name));
           if (href) n.setAttribute('href', href);
@@ -323,11 +499,41 @@ export function createRichEditor(host, { labelId, onInput } = {}) {
     snapshotTimer = setTimeout(commit, 400);
   }
 
+  // After undo / redo the caret goes to the END of what changed, so typing goes on from there.
   function restore(entry) {
+    const before = blockNodes().map((n) => n.textContent);
     render(entry.md);
     root.focus();
-    restoreCaret(entry.pos);
+    if (!placeAfterChange(before)) restoreCaret(entry.pos);
     changed(false);
+  }
+
+  function placeAfterChange(before) {
+    const nodes = blockNodes();
+    const after = nodes.map((n) => n.textContent);
+    let start = 0;
+    while (start < before.length && start < after.length && before[start] === after[start]) start++;
+    if (start === before.length && start === after.length) return false; // only formatting changed
+    let endB = before.length - 1;
+    let endA = after.length - 1;
+    while (endB >= start && endA >= start && before[endB] === after[endA]) { endB--; endA--; }
+    if (endA < start) {
+      // Whole lines were removed: the caret goes to the end of the line before them.
+      const prev = nodes[Math.max(0, start - 1)];
+      if (!prev || prev.dataset.type === 'hr') return false;
+      placeCaret(prev, prev.textContent.length);
+      return true;
+    }
+    const blk = nodes[endA];
+    if (blk.dataset.type === 'hr') return false;
+    const a = after[endA];
+    const b = endB >= start ? before[endB] : '';
+    let suffix = 0;
+    while (suffix < a.length && suffix < b.length && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
+    let prefix = 0;
+    while (prefix < a.length - suffix && prefix < b.length - suffix && a[prefix] === b[prefix]) prefix++;
+    placeCaret(blk, Math.max(prefix, a.length - suffix));
+    return true;
   }
 
   function undo() {
@@ -548,22 +754,159 @@ export function createRichEditor(host, { labelId, onInput } = {}) {
     });
   }
 
+  function ensureSelection() {
+    if (selectionRange()) return;
+    root.focus();
+    const last = blockNodes().filter((b) => b.dataset.type !== 'hr').pop();
+    if (last) placeCaret(last, last.textContent.length);
+  }
+
+  // Wraps or unwraps the selection in inline code (one line at a time; code holds plain text).
+  function toggleCode() {
+    const range = selectionRange();
+    if (!range) return;
+    const startEl = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
+    const inCode = startEl.closest('code');
+    if (inCode && root.contains(inCode)) {
+      step(() => inCode.replaceWith(document.createTextNode(inCode.textContent)));
+      return;
+    }
+    if (range.collapsed || blockOf(range.startContainer) !== blockOf(range.endContainer)) return;
+    step(() => {
+      const code = document.createElement('code');
+      code.textContent = range.toString();
+      range.deleteContents();
+      range.insertNode(code);
+      const sel = window.getSelection();
+      const r = document.createRange();
+      r.selectNodeContents(code);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    });
+  }
+
+  // Colours the selected text ('' removes the colour). Works line by line.
+  function applyColor(color) {
+    const range = selectionRange();
+    if (!range || range.collapsed) return;
+    const blocks = selectedBlocks().filter((b) => b.dataset.type !== 'hr');
+    step(() => {
+      const made = [];
+      blocks.slice().reverse().forEach((blk) => {
+        const part = document.createRange();
+        part.selectNodeContents(blk);
+        if (blk.contains(range.startContainer)) part.setStart(range.startContainer, range.startOffset);
+        if (blk.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset);
+        if (part.collapsed) return;
+        const fragment = part.extractContents();
+        fragment.querySelectorAll('span[data-color]').forEach((sp) => sp.replaceWith(...sp.childNodes));
+        // Step out of a coloured span around the caret, splitting it in two.
+        let host = (part.startContainer.nodeType === Node.ELEMENT_NODE ? part.startContainer : part.startContainer.parentElement).closest('span[data-color]');
+        if (host && !blk.contains(host)) host = null;
+        if (host) {
+          const tail = document.createRange();
+          tail.setStart(part.startContainer, part.startOffset);
+          tail.setEnd(host, host.childNodes.length);
+          const rest = host.cloneNode(false);
+          rest.append(tail.extractContents());
+          host.after(rest);
+          part.setStartAfter(host);
+          part.collapse(true);
+          if (!rest.textContent) rest.remove();
+          if (!host.textContent) host.remove();
+        }
+        let node;
+        if (color) {
+          node = document.createElement('span');
+          node.dataset.color = color;
+          node.append(fragment);
+        } else {
+          node = document.createElement('span');
+          node.append(fragment);
+        }
+        part.insertNode(node);
+        made.unshift(node);
+      });
+      if (made.length) {
+        const sel = window.getSelection();
+        const r = document.createRange();
+        r.setStartBefore(made[0]);
+        r.setEndAfter(made[made.length - 1]);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      }
+      // Plain wrappers (no colour) are unwrapped by normalize().
+    });
+  }
+
+  function clearFormatting() {
+    const blocks = selectedBlocks().filter((b) => b.dataset.type !== 'hr');
+    if (!blocks.length) return;
+    const pos = caretPos();
+    step(() => {
+      blocks.forEach((blk) => {
+        const keep = Array.from(blk.querySelectorAll('img'));
+        const text = blk.textContent;
+        blk.replaceChildren(document.createTextNode(text), ...keep);
+        fillEmpty(blk);
+      });
+      restoreCaret(pos);
+    });
+  }
+
+  function insertImage() {
+    const range = selectionRange();
+    if (!range) return;
+    const saved = range.cloneRange();
+    openImageDialog((result) => {
+      root.focus();
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(saved);
+      step(() => {
+        const img = imageElement(result.src, result.alt);
+        saved.deleteContents();
+        saved.insertNode(img);
+        const r = document.createRange();
+        r.setStartAfter(img);
+        r.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      });
+    });
+  }
+
   function runTool(item) {
     if (root.contentEditable !== 'true') return;
-    if (!selectionRange()) {
-      root.focus();
-      const last = blockNodes().filter((b) => b.dataset.type !== 'hr').pop();
-      if (last) placeCaret(last, last.textContent.length);
+    if (item.cmd === 'undo') return undo();
+    if (item.cmd === 'redo') return redo();
+    if (item.cmd === 'history') {
+      if (historyEnabled && onHistory) onHistory();
+      return;
     }
-    if (item.block) return toggleBlockType(item.block);
+    ensureSelection();
+    if (item.block) return item.block === 'p' ? setBlocksPlain() : toggleBlockType(item.block);
     if (item.cmd === 'hr') return insertDivider();
     if (item.cmd === 'link') return editLink();
+    if (item.cmd === 'image') return insertImage();
+    if (item.cmd === 'code') return toggleCode();
     if (item.cmd === 'indent') return changeIndent(1);
     if (item.cmd === 'outdent') return changeIndent(-1);
+    if (item.cmd === 'clear') return clearFormatting();
     document.execCommand('styleWithCSS', false, false);
     document.execCommand(item.cmd, false, null);
     normalize();
     changed();
+  }
+
+  function setBlocksPlain() {
+    const blocks = selectedBlocks().filter((b) => b.dataset.type !== 'hr');
+    if (!blocks.length) return;
+    const pos = caretPos();
+    step(() => {
+      blocks.forEach((b) => setType(b, 'p'));
+      restoreCaret(pos);
+    });
   }
 
   // Markdown-style shortcuts at the start of a line: "# ", "- ", "1. ", "[] ", "> ", "---".
@@ -658,16 +1001,25 @@ export function createRichEditor(host, { labelId, onInput } = {}) {
   function updateToolbar() {
     const blk = currentBlock();
     const type = blk ? blk.dataset.type : '';
-    buttons.forEach((b, i) => {
-      const item = TOOLBAR.filter(Boolean)[i];
-      let active = false;
-      if (item.block) active = item.block === type;
-      else if (['bold', 'italic', 'underline', 'strikeThrough'].includes(item.cmd) && blk) {
-        try { active = document.queryCommandState(item.cmd); } catch (err) { active = false; }
-      }
+    const mark = (id, active) => {
+      const b = buttons.get(id);
       b.classList.toggle('active', active);
       b.setAttribute('aria-pressed', String(active));
-    });
+    };
+    let bold = false;
+    if (blk) {
+      try { bold = document.queryCommandState('bold'); } catch (err) { bold = false; }
+    }
+    mark('bold', bold);
+    mark('style', /^h[1-3]$/.test(type));
+    mark('list', ['ul', 'ol', 'todo'].includes(type));
+    const range = selectionRange();
+    const startEl = range && (range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement);
+    mark('code', Boolean(startEl && startEl.closest('code')));
+    mark('link', Boolean(startEl && startEl.closest('a')));
+    buttons.get('undo').disabled = root.contentEditable !== 'true' || (historyIndex <= 0 && !snapshotTimer);
+    buttons.get('redo').disabled = root.contentEditable !== 'true' || historyIndex >= history.length - 1;
+    buttons.get('history').disabled = root.contentEditable !== 'true' || !historyEnabled;
   }
 
   // ---------- Events ----------
@@ -762,6 +1114,13 @@ export function createRichEditor(host, { labelId, onInput } = {}) {
     setDisabled(disabled) {
       root.contentEditable = disabled ? 'false' : 'true';
       buttons.forEach((b) => { b.disabled = disabled; });
+      if (disabled) closeMenu();
+      else updateToolbar();
+    },
+    // «Історія версій» works only for a note that is already saved.
+    setHistoryEnabled(enabled) {
+      historyEnabled = Boolean(enabled);
+      updateToolbar();
     },
   };
 }
@@ -866,4 +1225,93 @@ function buildLinkDialog() {
 function openLinkDialog(values, done) {
   if (!linkDialog) linkDialog = buildLinkDialog();
   linkDialog.open(values, done);
+}
+
+// ---------- Image dialog ----------
+
+let imageDialog = null;
+
+function buildImageDialog() {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'dialog dialog-small link-dialog';
+  dialog.setAttribute('aria-labelledby', 'image-dialog-heading');
+  const form = document.createElement('form');
+  form.className = 'dialog-form';
+  form.noValidate = true;
+  const heading = document.createElement('h2');
+  heading.id = 'image-dialog-heading';
+  heading.textContent = 'Зображення';
+  const note = document.createElement('p');
+  note.className = 'muted';
+  note.textContent = 'Вставте посилання на картинку в інтернеті (https://…). Файли з комп’ютера поки не завантажуються.';
+  const field = (labelText, input) => {
+    const label = document.createElement('label');
+    label.className = 'field';
+    const span = document.createElement('span');
+    span.textContent = labelText;
+    label.append(span, input);
+    return label;
+  };
+  const urlInput = document.createElement('input');
+  urlInput.type = 'url';
+  urlInput.placeholder = 'https://…';
+  urlInput.autocomplete = 'off';
+  urlInput.spellcheck = false;
+  const altInput = document.createElement('input');
+  altInput.type = 'text';
+  altInput.maxLength = 200;
+  altInput.placeholder = 'Необов’язково';
+  altInput.autocomplete = 'off';
+  const status = document.createElement('p');
+  status.className = 'status';
+  status.setAttribute('role', 'status');
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const save = document.createElement('button');
+  save.type = 'submit';
+  save.className = 'btn';
+  save.textContent = 'Вставити';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'btn btn-ghost';
+  cancel.textContent = 'Скасувати';
+  actions.append(save, cancel);
+  form.append(heading, note, field('Адреса зображення', urlInput), field('Опис', altInput), status, actions);
+  dialog.append(form);
+  document.body.append(dialog);
+
+  let onDone = null;
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const raw = urlInput.value.trim();
+    const src = raw ? safeImageSrc(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`) : '';
+    if (!src) {
+      status.textContent = raw ? 'Підходять лише адреси http:// або https://' : 'Вставте адресу зображення.';
+      status.dataset.kind = 'error';
+      urlInput.focus();
+      return;
+    }
+    const done = onDone;
+    onDone = null;
+    dialog.close();
+    if (done) done({ src, alt: altInput.value.replace(/\s+/g, ' ').trim() });
+  });
+  cancel.addEventListener('click', () => { onDone = null; dialog.close(); });
+  dialog.addEventListener('close', () => { onDone = null; });
+  return {
+    open(done) {
+      onDone = done;
+      urlInput.value = '';
+      altInput.value = '';
+      status.textContent = '';
+      status.dataset.kind = '';
+      dialog.showModal();
+      urlInput.focus();
+    },
+  };
+}
+
+function openImageDialog(done) {
+  if (!imageDialog) imageDialog = buildImageDialog();
+  imageDialog.open(done);
 }

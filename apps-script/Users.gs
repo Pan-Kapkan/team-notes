@@ -39,13 +39,15 @@ function actionMe_(user) {
       if (row && !cellText_(row.avatar).trim()) updateRow_('Users', row._row, { avatar: avatar });
     });
   }
+  var own = findOwnUserRow_(user.email);
   return {
     email: user.email,
     name: user.name,
     role: user.role,
     position: member.position || '',
     bio: member.bio || '',
-    avatar: avatar
+    avatar: avatar,
+    general_folder: own ? cellText_(own.general_folder).trim() : ''
   };
 }
 
