@@ -244,7 +244,7 @@ a.btn { display: inline-block; text-decoration: none; }
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.member:hover, .member:focus-visible {
+a.member:hover, a.member:focus-visible {
   border-color: var(--accent);
   box-shadow: 0 2px 8px rgba(47, 111, 222, 0.12);
   outline: none;
@@ -311,3 +311,32 @@ a.btn { display: inline-block; text-decoration: none; }
 .profile-bio { margin: 0.6rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .profile-actions { margin-top: 0.75rem; }
 @media (max-width: 480px) { .dialog { padding: 1rem; } }
+
+/* Avatars, profile chip in the top bar */
+img.avatar { object-fit: cover; background: var(--border); }
+.avatar-small { width: 2rem; height: 2rem; font-size: 0.8rem; }
+
+.user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 14rem;
+  padding: 0.2rem 0.75rem 0.2rem 0.2rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.user-chip:hover, .user-chip:focus-visible { border-color: var(--border); background: var(--bg); outline: none; }
+.user-chip .user-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.avatar-edit { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+.avatar-edit-controls p { margin: 0.35rem 0 0; }
+.btn[hidden] { display: none; }
+
+@media (max-width: 480px) {
+  .user-chip { max-width: 9rem; }
+}
