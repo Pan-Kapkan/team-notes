@@ -1,5 +1,5 @@
 /**
- * Notes: listMyNotes, listPublicNotes, saveNote, deleteNote, setNotePinned, reorderNotes.
+ * Notes: listMyNotes, listPublicNotes, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote.
  * Private notes are never returned to anyone but the author: all filtering is here,
  * on the server. Only the author can edit or delete a note. The author is always
  * the email from the verified token, never a value from the payload.
@@ -10,6 +10,8 @@
  *
  * Order of the author's own list: pinned notes first, then by `sort_order` (bigger = higher),
  * then by the latest change. A new note gets the biggest sort_order, so it lands on top.
+ *
+ * `folder_id` is '' (no folder) or the id of one of the author's own folders (Folders.gs).
  */
 
 var NOTE_TITLE_MAX = 200;
@@ -47,7 +49,11 @@ function actionListPublicNotes_(user) {
     .sort(byDateDesc_('created_at'));
 }
 
-/** Action `saveNote`: creates a note (no id) or updates the author's own note. */
+/**
+ * Action `saveNote`: creates a note (no id) or updates the author's own note.
+ * A new note may be put straight into one of the author's folders (`folder_id`);
+ * an update keeps the note's folder (use moveNote to change it).
+ */
 function actionSaveNote_(user, payload) {
   var note = validateNote_(payload);
   var id = payload.id === undefined || payload.id === null || payload.id === ''
@@ -58,6 +64,7 @@ function actionSaveNote_(user, payload) {
     var now = nowIso_();
     if (!id) {
       ensureColumns_('Notes');
+      var folderId = checkedFolderId_(user, payload.folder_id);
       var created = {
         id: newId_(),
         author_email: user.email,
@@ -68,7 +75,8 @@ function actionSaveNote_(user, payload) {
         updated_at: now,
         deleted: false,
         pinned: false,
-        sort_order: maxSortOrder_(user) + 1
+        sort_order: maxSortOrder_(user) + 1,
+        folder_id: folderId
       };
       appendRow_('Notes', created);
       return toMyNote_(created);
@@ -149,6 +157,24 @@ function actionReorderNotes_(user, payload) {
   });
 }
 
+/**
+ * Action `moveNote`: puts the author's own note into one of their folders,
+ * or takes it out of any folder (folder_id ''). Returns the note.
+ */
+function actionMoveNote_(user, payload) {
+  var id = payload && typeof payload.id === 'string' ? payload.id : '';
+  if (!id) throw apiError_('VALIDATION', 'Missing note id');
+  return withLock_(function () {
+    ensureColumns_('Notes');
+    var folderId = checkedFolderId_(user, payload.folder_id);
+    var row = findOwnNote_(user, id);
+    // updated_at is left alone: moving does not change the note itself.
+    updateRow_('Notes', row._row, { folder_id: folderId });
+    row.folder_id = folderId;
+    return toMyNote_(row);
+  });
+}
+
 /** The author's own non-deleted rows. */
 function ownNotes_(user, rows) {
   return rows.filter(function (row) {
@@ -222,6 +248,7 @@ function toMyNote_(row) {
     body: cellText_(row.body),
     visibility: cellText_(row.visibility) === 'public' ? 'public' : 'private',
     pinned: isTrue_(row.pinned),
+    folder_id: cellText_(row.folder_id),
     created_at: cellText_(row.created_at),
     updated_at: cellText_(row.updated_at)
   };
