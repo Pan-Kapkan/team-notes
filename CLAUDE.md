@@ -57,9 +57,10 @@ apps-script/
 
 Перший рядок кожного аркуша — заголовки. Код звертається до колонок **за назвою заголовка**, а не за індексом.
 
-**Users**: `email | name | role | active | created_at | position | bio`
+**Users**: `email | name | role | active | created_at | position | bio | avatar`
 - `role`: `admin` | `member`; `active`: `TRUE` | `FALSE`
 - `position` (посада, ≤ 100) і `bio` (про себе, ≤ 1000) користувач редагує сам; колонки додаються автоматично, якщо їх ще немає
+- `avatar`: при першому вході — URL фото Google-акаунта (`*.googleusercontent.com`); користувач може завантажити своє фото — сайт стискає його до 160×160 JPEG і зберігає як data URL прямо в клітинці (≤ 45 000 символів). Фото не виходять за межі таблиці й не потребують додаткових дозволів
 - email зберігається і порівнюється в нижньому регістрі
 
 **Notes**: `id | author_email | title | body | visibility | created_at | updated_at | deleted`
@@ -84,13 +85,13 @@ apps-script/
 
 | action | payload | що робить |
 |---|---|---|
-| `me` | — | поточний користувач `{email, name, role}` |
+| `me` | — | поточний користувач `{email, name, role, position, bio, avatar}`; при першому вході ставить фото Google як аватар |
 | `listUsers` | — | активні колеги `{email, name}` (для вибору адресата) |
 | `listMyNotes` | — | усі нотатки автора (public + private), без видалених: `[{id, title, body, visibility, created_at, updated_at}]` |
 | `listPublicNotes` | — | публічні нотатки всіх, з іменем автора, нові зверху: `[{id, title, body, author_name, author_email, mine, created_at, updated_at}]` |
-| `listTeam` | — | активні члени команди за іменем: `[{email, name, role, joined_at, position, bio, public_notes, me}]` |
-| `getProfile` | `{email}` | профіль активного колеги та **лише його публічні** нотатки, нові зверху: `{user: {email, name, role, joined_at, position, bio, public_notes, me}, notes: [{id, title, body, created_at, updated_at}]}`. Неактивний/невідомий → `NOT_FOUND` |
-| `updateProfile` | `{name, position, bio}` | змінити **свій** профіль (ім'я 1–100, посада ≤ 100, про себе ≤ 1000). Email і роль не змінюються. Повертає оновленого `user` як у `getProfile` |
+| `listTeam` | — | активні члени команди за іменем: `[{email, name, role, joined_at, position, bio, avatar, public_notes, me}]` |
+| `getProfile` | `{email}` | профіль активного колеги та **лише його публічні** нотатки, нові зверху: `{user: {email, name, role, joined_at, position, bio, avatar, public_notes, me}, notes: [{id, title, body, created_at, updated_at}]}`. Неактивний/невідомий → `NOT_FOUND` |
+| `updateProfile` | `{name, position, bio, avatar?}` | змінити **свій** профіль (ім'я 1–100, посада ≤ 100, про себе ≤ 1000). `avatar`: data URL JPEG/PNG/WebP або `''` (повернути фото Google); без поля — не змінюється. Email і роль не змінюються. Повертає оновленого `user` як у `getProfile` |
 | `saveNote` | `{id?, title, body, visibility}` | створити (без id) або оновити свою; повертає збережену нотатку. Чужа чи видалена → `NOT_FOUND` |
 | `deleteNote` | `{id}` | м'яко видалити свою |
 | `listInbox` | — | вхідні повідомлення |
@@ -124,7 +125,8 @@ Script Properties (не в коді): `CLIENT_ID`, `SPREADSHEET_ID`.
 
 ## Фронтенд
 
-- Розділи: «Мої нотатки», «Стрічка команди», «Команда» (список колег → профіль з публічними нотатками), «Повідомлення» (з лічильником непрочитаних), кнопка «Ігри».
+- Розділи: «Мої нотатки», «Команда» (список колег → профіль колеги з його публічними нотатками; свій запис не клікабельний), «Повідомлення» (з лічильником непрочитаних), кнопка «Ігри». Окремої стрічки команди немає (`listPublicNotes` лишається в API).
+- Свій профіль (аватар, ім'я, посада, про себе) відкривається вікном по кліку на своє ім'я у верхній панелі біля «Вийти».
 - Без входу показується лише екран «Увійти через Google». Після входу — `me`; якщо `FORBIDDEN` — зрозуміле повідомлення «Попросіть адміністратора додати вас».
 - ID token живе ~1 годину: при `UNAUTHENTICATED` тихо оновити токен або попросити увійти знову.
 - Стан завантаження й помилок — завжди видимий (запити до Apps Script тривають 1–2 с).

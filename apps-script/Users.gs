@@ -24,9 +24,45 @@ function findActiveUser_(email) {
   return null;
 }
 
-/** Action `me`: the current user. */
+/**
+ * Action `me`: the current user with their profile fields.
+ * On the first sign-in (no avatar yet) the Google account picture becomes the avatar.
+ */
 function actionMe_(user) {
-  return { email: user.email, name: user.name, role: user.role };
+  var member = findMember_(user.email) || {};
+  var avatar = member.avatar || '';
+  if (!avatar && user.picture) {
+    avatar = user.picture;
+    withLock_(function () {
+      ensureColumns_('Users');
+      var row = findOwnUserRow_(user.email);
+      if (row && !cellText_(row.avatar).trim()) updateRow_('Users', row._row, { avatar: avatar });
+    });
+  }
+  return {
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    position: member.position || '',
+    bio: member.bio || '',
+    avatar: avatar
+  };
+}
+
+/** An active member as returned by activeUsers_, or null. */
+function findMember_(email) {
+  var found = null;
+  activeUsers_().forEach(function (m) { if (m.email === email) found = m; });
+  return found;
+}
+
+/** The sheet row of an active user (with _row), or null. Call inside withLock_ before writing. */
+function findOwnUserRow_(email) {
+  var rows = readRows_('Users');
+  for (var i = 0; i < rows.length; i++) {
+    if (normalizeEmail_(rows[i].email) === email && isTrue_(rows[i].active)) return rows[i];
+  }
+  return null;
 }
 
 /** Map email -> display name of everyone in Users (inactive too, so old notes keep a name). */
@@ -66,7 +102,8 @@ function activeUsers_() {
         role: String(row.role || '').trim().toLowerCase() === 'admin' ? 'admin' : 'member',
         joined_at: cellText_(row.created_at),
         position: cellText_(row.position).trim(),
-        bio: cellText_(row.bio).trim()
+        bio: cellText_(row.bio).trim(),
+        avatar: cellText_(row.avatar).trim()
       };
     })
     .sort(function (a, b) { return a.name.localeCompare(b.name, 'uk'); });
@@ -101,8 +138,7 @@ function actionListTeam_(user) {
 function actionGetProfile_(user, payload) {
   var email = normalizeEmail_(payload && typeof payload.email === 'string' ? payload.email : '');
   if (!email) throw apiError_('VALIDATION', 'Missing email');
-  var member = null;
-  activeUsers_().forEach(function (m) { if (m.email === email) member = m; });
+  var member = findMember_(email);
   if (!member) throw apiError_('NOT_FOUND', 'User not found');
 
   var notes = readRows_('Notes')
@@ -132,27 +168,21 @@ var PROFILE_POSITION_MAX = 100;
 var PROFILE_BIO_MAX = 1000;
 
 /**
- * Action `updateProfile`: the current user edits their own name, position and bio.
+ * Action `updateProfile`: the current user edits their own name, position, bio and,
+ * optionally, avatar (omitted = unchanged).
  * The row is found by the email from the token; email and role in the payload are ignored.
  * Returns the updated profile user (same shape as in getProfile).
  */
 function actionUpdateProfile_(user, payload) {
   var fields = validateProfile_(payload);
+  if (payload.avatar !== undefined) fields.avatar = validateAvatar_(payload.avatar, user);
   return withLock_(function () {
     ensureColumns_('Users');
-    var rows = readRows_('Users');
-    var row = null;
-    for (var i = 0; i < rows.length; i++) {
-      if (normalizeEmail_(rows[i].email) === user.email && isTrue_(rows[i].active)) {
-        row = rows[i];
-        break;
-      }
-    }
+    var row = findOwnUserRow_(user.email);
     if (!row) throw apiError_('FORBIDDEN', 'User is not allowed');
     updateRow_('Users', row._row, fields);
 
-    var member = null;
-    activeUsers_().forEach(function (m) { if (m.email === user.email) member = m; });
+    var member = findMember_(user.email);
     member.public_notes = publicNoteCounts_()[user.email] || 0;
     member.me = true;
     return member;
@@ -176,4 +206,29 @@ function validateProfile_(payload) {
     throw apiError_('VALIDATION', 'Bio is longer than ' + PROFILE_BIO_MAX + ' characters');
   }
   return { name: name, position: position, bio: bio };
+}
+
+/**
+ * Avatars are stored in the Users sheet itself, so photos never leave the spreadsheet
+ * and need no extra permissions. Allowed values:
+ *  - a small image as a data URL (the site resizes photos to 160x160 JPEG before upload);
+ *  - a Google account picture URL (set on first sign-in);
+ *  - '' to drop the uploaded photo: falls back to the Google picture from the token, if any.
+ */
+var AVATAR_DATA_URL_MAX = 45000; // a sheet cell holds at most 50 000 characters
+var AVATAR_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/]+={0,2}$/;
+
+function validateAvatar_(value, user) {
+  if (value === '' || value === null) return user.picture || '';
+  if (typeof value !== 'string') throw apiError_('VALIDATION', 'Avatar must be a string');
+  if (value.length > AVATAR_DATA_URL_MAX) throw apiError_('VALIDATION', 'Avatar image is too large');
+  if (AVATAR_DATA_URL_RE.test(value)) return value;
+  if (isGooglePictureUrl_(value)) return value;
+  throw apiError_('VALIDATION', 'Avatar must be a JPEG, PNG or WebP image');
+}
+
+/** True for an https picture URL on Google's user content host (from the ID token). */
+function isGooglePictureUrl_(value) {
+  return typeof value === 'string' && value.length <= 2000 &&
+    /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\/[^\s"'<>\\]+$/.test(value);
 }
