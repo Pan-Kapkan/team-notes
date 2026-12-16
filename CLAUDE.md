@@ -57,8 +57,9 @@ apps-script/
 
 Перший рядок кожного аркуша — заголовки. Код звертається до колонок **за назвою заголовка**, а не за індексом.
 
-**Users**: `email | name | role | active | created_at`
+**Users**: `email | name | role | active | created_at | position | bio`
 - `role`: `admin` | `member`; `active`: `TRUE` | `FALSE`
+- `position` (посада, ≤ 100) і `bio` (про себе, ≤ 1000) користувач редагує сам; колонки додаються автоматично, якщо їх ще немає
 - email зберігається і порівнюється в нижньому регістрі
 
 **Notes**: `id | author_email | title | body | visibility | created_at | updated_at | deleted`
@@ -87,8 +88,9 @@ apps-script/
 | `listUsers` | — | активні колеги `{email, name}` (для вибору адресата) |
 | `listMyNotes` | — | усі нотатки автора (public + private), без видалених: `[{id, title, body, visibility, created_at, updated_at}]` |
 | `listPublicNotes` | — | публічні нотатки всіх, з іменем автора, нові зверху: `[{id, title, body, author_name, author_email, mine, created_at, updated_at}]` |
-| `listTeam` | — | активні члени команди за іменем: `[{email, name, role, joined_at, public_notes, me}]` |
-| `getProfile` | `{email}` | профіль активного колеги та **лише його публічні** нотатки, нові зверху: `{user: {email, name, role, joined_at, public_notes, me}, notes: [{id, title, body, created_at, updated_at}]}`. Неактивний/невідомий → `NOT_FOUND` |
+| `listTeam` | — | активні члени команди за іменем: `[{email, name, role, joined_at, position, bio, public_notes, me}]` |
+| `getProfile` | `{email}` | профіль активного колеги та **лише його публічні** нотатки, нові зверху: `{user: {email, name, role, joined_at, position, bio, public_notes, me}, notes: [{id, title, body, created_at, updated_at}]}`. Неактивний/невідомий → `NOT_FOUND` |
+| `updateProfile` | `{name, position, bio}` | змінити **свій** профіль (ім'я 1–100, посада ≤ 100, про себе ≤ 1000). Email і роль не змінюються. Повертає оновленого `user` як у `getProfile` |
 | `saveNote` | `{id?, title, body, visibility}` | створити (без id) або оновити свою; повертає збережену нотатку. Чужа чи видалена → `NOT_FOUND` |
 | `deleteNote` | `{id}` | м'яко видалити свою |
 | `listInbox` | — | вхідні повідомлення |
