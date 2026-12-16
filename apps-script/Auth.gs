@@ -19,6 +19,7 @@ function authenticate_(idToken) {
     throw apiError_('FORBIDDEN', 'User is not allowed: ' + identity.email);
   }
   if (!user.name) user.name = identity.name || identity.email;
+  user.picture = identity.picture || '';
   return user;
 }
 
@@ -60,6 +61,7 @@ function verifyIdToken_(idToken) {
   var identity = {
     email: String(info.email).trim().toLowerCase(),
     name: info.name ? String(info.name) : '',
+    picture: isGooglePictureUrl_(info.picture) ? String(info.picture) : '',
     exp: exp
   };
   var ttl = Math.min(TOKEN_CACHE_MAX_SECONDS, exp - nowSec);

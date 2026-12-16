@@ -1,6 +1,6 @@
 // UI: sections, rendering, events. User text is inserted via textContent only.
 import {
-  me, listMyNotes, listPublicNotes, saveNote, deleteNote, listTeam, getProfile, updateProfile,
+  me, listMyNotes, saveNote, deleteNote, listTeam, getProfile, updateProfile,
   ApiError,
 } from './api.js';
 import { initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenProfile, signOut } from './auth.js';
@@ -8,7 +8,7 @@ import { isApiConfigured } from './config.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ['loading', 'signin', 'forbidden', 'error', 'home'];
-const TABS = ['my', 'feed', 'team'];
+const TABS = ['my', 'team'];
 const BODY_MAX = 10000;
 const LONG_BODY = 600; // longer bodies are collapsed in lists
 const DRAFT_KEY = 'tn_note_draft'; // unsaved note kept across a forced re-sign-in
@@ -17,7 +17,6 @@ const state = {
   user: null,
   tab: 'my',
   myNotes: null, // null = not loaded yet
-  feed: null,
   team: null,
   profileEmail: null, // set when a profile is open in the Team tab
   profile: null, // { user, notes } of the open profile
@@ -33,7 +32,11 @@ function showScreen(name) {
 
 function setUserBox(user) {
   $('user-box').hidden = !user;
-  $('user-name').textContent = user ? user.name : '';
+  if (!user) {
+    $('user-name').replaceChildren();
+    return;
+  }
+  $('user-name').replaceChildren(avatar(user, 'small'), el('span', 'user-name-text', user.name));
 }
 
 function showSignIn(message = '') {
@@ -60,7 +63,6 @@ function showForbidden() {
 function showHome(user) {
   state.user = user;
   state.myNotes = null;
-  state.feed = null;
   state.team = null;
   setUserBox(user);
   $('welcome-title').textContent = `Привіт, ${user.name}!`;
@@ -126,7 +128,7 @@ function handleSignOut() {
 
 // ---------- Tabs ----------
 
-// Routes: #my, #feed, #team, #team/<email> (a member's profile).
+// Routes: #my, #team, #team/<email> (a member's profile). Old #feed links open #my.
 function routeFromHash() {
   const [name, ...rest] = location.hash.replace('#', '').split('/');
   if (!TABS.includes(name)) return { tab: 'my', email: null };
@@ -166,7 +168,6 @@ function selectTab(name, email = null) {
   const hash = routeHash(name, state.profileEmail);
   if (location.hash !== hash) history.replaceState(null, '', hash);
   if (name === 'my') loadMyNotes();
-  else if (name === 'feed') loadFeed();
   else if (state.profileEmail) openProfile(state.profileEmail);
   else showTeamList();
 }
@@ -236,23 +237,6 @@ function renderMyNote(note) {
   return card;
 }
 
-function renderFeedNote(note) {
-  const card = el('article', 'card note');
-  const head = el('div', 'note-head');
-  head.append(el('h3', 'note-title', note.title || 'Без назви'));
-  if (note.mine) head.append(el('span', 'badge badge-mine', 'Ваша'));
-  const meta = noteMeta(note);
-  if (note.author_email) {
-    const author = el('a', 'author-link', note.author_name);
-    author.href = routeHash('team', note.author_email);
-    meta.prepend(author, ' · ');
-  } else if (note.author_name) {
-    meta.prepend(`${note.author_name} · `);
-  }
-  card.append(head, meta, noteBody(note.body));
-  return card;
-}
-
 // Notes on a profile page: always public, author is the profile owner.
 function renderProfileNote(note) {
   const card = el('article', 'card note');
@@ -272,23 +256,32 @@ function initials(name) {
   return (letters || '?').toUpperCase();
 }
 
-function avatar(member, large = false) {
-  const node = el('span', `avatar${large ? ' avatar-large' : ''}`, initials(member.name));
+function initialsAvatar(member, sizeClass) {
+  const node = el('span', `avatar${sizeClass}`, initials(member.name));
   let hash = 0;
-  for (const ch of member.email) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  for (const ch of member.email || '') hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
   node.style.background = AVATAR_COLORS[hash % AVATAR_COLORS.length];
   node.setAttribute('aria-hidden', 'true');
   return node;
 }
 
-// 1 нотатка, 2 нотатки, 5 нотаток
-function notesCount(n) {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  let word = 'нотаток';
-  if (mod10 === 1 && mod100 !== 11) word = 'нотатка';
-  else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) word = 'нотатки';
-  return `${n} ${word}`;
+// Only photos the server accepts: a small data URL image or a Google account picture.
+function isSafeAvatarUrl(url) {
+  return typeof url === 'string' &&
+    (/^data:image\/(jpeg|png|webp);base64,/.test(url) || /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\//.test(url));
+}
+
+// size: '' (list), 'large' (profile) or 'small' (top bar). Falls back to initials.
+function avatar(member, size = '') {
+  const sizeClass = size ? ` avatar-${size}` : '';
+  if (!isSafeAvatarUrl(member.avatar)) return initialsAvatar(member, sizeClass);
+  const img = el('img', `avatar${sizeClass}`);
+  img.alt = '';
+  img.referrerPolicy = 'no-referrer'; // Google pictures may refuse requests with a referrer
+  img.decoding = 'async';
+  img.addEventListener('error', () => img.replaceWith(initialsAvatar(member, sizeClass)), { once: true });
+  img.src = member.avatar;
+  return img;
 }
 
 function roleText(role) {
@@ -298,12 +291,13 @@ function roleText(role) {
 const dayFormat = new Intl.DateTimeFormat('uk-UA', { dateStyle: 'long' });
 
 function renderMember(member) {
-  const card = el('a', 'card member');
-  card.href = routeHash('team', member.email);
+  // Your own entry is not a link: your profile opens from your name in the top bar.
+  const card = el(member.me ? 'div' : 'a', `card member${member.me ? ' member-self' : ''}`);
+  if (!member.me) card.href = routeHash('team', member.email);
   const text = el('div', 'member-text');
   const name = el('p', 'member-name', member.name);
   text.append(name);
-  const meta = [member.position || roleText(member.role), `${notesCount(member.public_notes)} у стрічці`];
+  const meta = [member.position || roleText(member.role), `нотаток: ${member.public_notes}`];
   if (member.me) meta.unshift('Це ви');
   text.append(el('p', 'member-meta muted', meta.join(' · ')));
   card.append(avatar(member), text);
@@ -358,19 +352,14 @@ function renderProfile(user, notes) {
   if (user.joined_at && !Number.isNaN(joined.getTime())) {
     facts.append(el('li', '', `У команді з ${dayFormat.format(joined)}`));
   }
-  facts.append(el('li', '', `${notesCount(user.public_notes)} у стрічці`));
+  facts.append(el('li', '', `Публічні нотатки: ${user.public_notes}`));
   text.append(facts);
   if (user.bio) text.append(el('p', 'profile-bio', user.bio));
   if (user.me) {
-    const actions = el('div', 'actions profile-actions');
-    const edit = el('button', 'btn btn-small', 'Редагувати профіль');
-    edit.type = 'button';
-    edit.addEventListener('click', () => openProfileDialog(user));
-    actions.append(edit);
-    text.append(actions, el('p', 'profile-hint muted',
-      'Так ваш профіль бачать колеги: лише публічні нотатки. Приховані — у «Мої нотатки».'));
+    text.append(el('p', 'profile-hint muted',
+      'Так ваш профіль бачать колеги. Змінити його можна, натиснувши своє ім’я вгорі.'));
   }
-  card.append(avatar(user, true), text);
+  card.append(avatar(user, 'large'), text);
   $('profile-card').replaceChildren(card);
 
   $('profile-notes-heading').hidden = false;
@@ -418,13 +407,80 @@ async function openProfile(email) {
 // ---------- Profile edit dialog ----------
 
 const PROFILE_BIO_MAX = 1000;
+const AVATAR_SIZE = 160; // px, square
+const AVATAR_MAX_CHARS = 40000; // the server accepts up to 45 000
+const AVATAR_FILE_MAX = 15 * 1024 * 1024;
+
+// undefined = photo unchanged, a data URL = new photo, '' = reset to the Google photo.
+let avatarDraft;
 
 function profileFormValues() {
   return {
     name: $('profile-name').value,
     position: $('profile-position').value,
     bio: $('profile-bio').value,
+    avatar: avatarDraft,
   };
+}
+
+function renderAvatarPreview() {
+  const user = state.user;
+  const shown = avatarDraft === undefined ? user.avatar : avatarDraft;
+  $('profile-avatar-preview').replaceChildren(avatar({ ...user, avatar: shown }, 'large'));
+  // Reset only makes sense for an uploaded photo; the Google photo is the default.
+  $('btn-avatar-reset').hidden = !String(shown || '').startsWith('data:');
+  $('avatar-hint').textContent = avatarDraft === ''
+    ? 'Після збереження повернеться фото з Google-акаунта.'
+    : 'JPG, PNG або WebP. Фото обріжеться до квадрата.';
+}
+
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
+    img.src = url;
+  });
+}
+
+// Crops the photo to a centered square and shrinks it to a small JPEG data URL.
+async function photoToAvatar(file) {
+  const img = await loadImage(file);
+  const side = Math.min(img.naturalWidth, img.naturalHeight);
+  if (!side) throw new Error('bad image');
+  const canvas = document.createElement('canvas');
+  canvas.width = AVATAR_SIZE;
+  canvas.height = AVATAR_SIZE;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; // transparent PNGs get a white background
+  ctx.fillRect(0, 0, AVATAR_SIZE, AVATAR_SIZE);
+  ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side,
+    0, 0, AVATAR_SIZE, AVATAR_SIZE);
+  for (let quality = 0.85; quality >= 0.4; quality -= 0.15) {
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    if (dataUrl.length <= AVATAR_MAX_CHARS) return dataUrl;
+  }
+  throw new Error('too large');
+}
+
+async function chooseAvatar() {
+  const input = $('avatar-file');
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  const status = $('profile-form-status');
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
+    return setStatus(status, 'Оберіть фото у форматі JPG, PNG або WebP.', 'error');
+  }
+  if (file.size > AVATAR_FILE_MAX) return setStatus(status, 'Файл завеликий (більше 15 МБ).', 'error');
+  try {
+    avatarDraft = await photoToAvatar(file);
+    setStatus(status, 'Фото вибрано. Натисніть «Зберегти».', 'warn');
+    renderAvatarPreview();
+  } catch (err) {
+    setStatus(status, 'Не вдалося прочитати це фото. Спробуйте інше.', 'error');
+  }
 }
 
 function updateBioCounter() {
@@ -432,7 +488,11 @@ function updateBioCounter() {
   $('profile-bio-count').textContent = length > PROFILE_BIO_MAX * 0.8 ? `${length} / ${PROFILE_BIO_MAX}` : '';
 }
 
-function openProfileDialog(user) {
+function openProfileDialog() {
+  const user = state.user;
+  if (!user) return;
+  avatarDraft = undefined;
+  renderAvatarPreview();
   $('profile-name').value = user.name || '';
   $('profile-position').value = user.position || '';
   $('profile-bio').value = user.bio || '';
@@ -481,19 +541,23 @@ async function submitProfile(event) {
   setProfileFormBusy(true);
   setStatus(status, 'Зберігаю…');
   try {
-    const user = await updateProfile({ name, position, bio });
+    const payload = { name, position, bio };
+    if (values.avatar !== undefined) payload.avatar = values.avatar;
+    const user = await updateProfile(payload);
     setProfileFormBusy(false);
     $('profile-dialog').close();
-    state.user = { ...state.user, name: user.name };
+    state.user = {
+      ...state.user, name: user.name, position: user.position, bio: user.bio, avatar: user.avatar,
+    };
     setUserBox(state.user);
     $('welcome-title').textContent = `Привіт, ${user.name}!`;
     state.team = null;
-    state.feed = null;
     if (state.profile && state.profileEmail === user.email) {
       state.profile = { ...state.profile, user };
       renderProfile(user, state.profile.notes);
     }
-    setStatus($('profile-status'), 'Профіль збережено.', 'ok');
+    if (state.tab === 'team' && !state.profileEmail) showTeamList();
+    setStatus($(state.profileEmail ? 'profile-status' : `${state.tab}-status`), 'Профіль збережено.', 'ok');
   } catch (err) {
     setProfileFormBusy(false);
     if (handleSessionError(err)) {
@@ -515,14 +579,6 @@ function renderMyNotes() {
   }
 }
 
-function renderFeed() {
-  const list = $('feed-list');
-  list.replaceChildren(...(state.feed || []).map(renderFeedNote));
-  if (state.feed && state.feed.length === 0) {
-    list.append(el('p', 'empty muted', 'У стрічці поки немає публічних нотаток.'));
-  }
-}
-
 // ---------- Loading lists ----------
 
 async function loadMyNotes() {
@@ -532,19 +588,6 @@ async function loadMyNotes() {
     state.myNotes = await listMyNotes();
     setStatus(status, '');
     renderMyNotes();
-  } catch (err) {
-    if (handleSessionError(err)) return;
-    setStatus(status, errorText(err), 'error');
-  }
-}
-
-async function loadFeed() {
-  const status = $('feed-status');
-  setStatus(status, 'Завантаження…');
-  try {
-    state.feed = await listPublicNotes();
-    setStatus(status, '');
-    renderFeed();
   } catch (err) {
     if (handleSessionError(err)) return;
     setStatus(status, errorText(err), 'error');
@@ -629,7 +672,6 @@ async function submitEditor(event) {
     const saved = await saveNote({ ...values, title, body });
     const others = (state.myNotes || []).filter((n) => n.id !== saved.id);
     state.myNotes = [saved, ...others];
-    state.feed = null;
     sessionStorage.removeItem(DRAFT_KEY);
     setEditorBusy(false);
     closeEditor();
@@ -668,7 +710,6 @@ async function removeNote(note, card) {
   try {
     await deleteNote(note.id);
     state.myNotes = (state.myNotes || []).filter((n) => n.id !== note.id);
-    state.feed = null;
     if (state.editingId === note.id) closeEditor();
     renderMyNotes();
     setStatus($('my-status'), 'Нотатку видалено.', 'ok');
@@ -696,8 +737,14 @@ function bindEvents() {
 
   $('btn-new-note').addEventListener('click', () => openEditor());
   $('btn-reload-my').addEventListener('click', loadMyNotes);
-  $('btn-reload-feed').addEventListener('click', loadFeed);
   $('btn-reload-team').addEventListener('click', loadTeam);
+  $('user-name').addEventListener('click', openProfileDialog);
+  $('btn-avatar-upload').addEventListener('click', () => $('avatar-file').click());
+  $('btn-avatar-reset').addEventListener('click', () => {
+    avatarDraft = '';
+    renderAvatarPreview();
+  });
+  $('avatar-file').addEventListener('change', chooseAvatar);
   $('profile-form').addEventListener('submit', submitProfile);
   $('btn-cancel-profile').addEventListener('click', closeProfileDialog);
   $('profile-bio').addEventListener('input', updateBioCounter);

@@ -67,7 +67,8 @@ export async function health() {
 // Actions are added stage by stage (see the API table in CLAUDE.md).
 // Stage 1: me. Stage 2: notes. Stage 3: messages.
 
-// Current user: { email, name, role }.
+// Current user: { email, name, role, position, bio, avatar }.
+// On the first sign-in the server sets the Google account picture as the avatar.
 export function me() {
   return call('me');
 }
@@ -107,19 +108,22 @@ export function reorderNotes(ids) {
 }
 
 // Active team members, sorted by name.
-// [{ email, name, role, joined_at, position, bio, public_notes, me }]
+// [{ email, name, role, joined_at, position, bio, avatar, public_notes, me }]
 export function listTeam() {
   return call('listTeam');
 }
 
 // A member's profile and their PUBLIC notes only, newest first.
-// { user: { email, name, role, joined_at, position, bio, public_notes, me }, notes: [{ id, title, body, created_at, updated_at }] }
+// { user: { email, name, role, joined_at, position, bio, avatar, public_notes, me }, notes: [{ id, title, body, created_at, updated_at }] }
 export function getProfile(email) {
   return call('getProfile', { email });
 }
 
 // Updates the current user's own profile. Email and role cannot be changed.
+// avatar: a small image data URL, '' to go back to the Google photo, or leave it out to keep it.
 // Returns the updated user, same shape as getProfile().user.
-export function updateProfile({ name, position, bio }) {
-  return call('updateProfile', { name, position, bio });
+export function updateProfile({ name, position, bio, avatar }) {
+  const payload = { name, position, bio };
+  if (avatar !== undefined) payload.avatar = avatar;
+  return call('updateProfile', payload);
 }
