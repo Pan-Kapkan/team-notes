@@ -1,0 +1,74 @@
+/**
+ * Entry points of the Team Notes web app.
+ *
+ * doGet  — health check only, no auth: { ok: true, service: "team-notes" }.
+ * doPost — single JSON API endpoint. Body is JSON sent as text/plain:
+ *          { action, idToken, payload } -> { ok, data } | { ok: false, error }.
+ */
+
+var SERVICE_NAME = 'team-notes';
+
+/**
+ * Action table: name -> handler(user, payload).
+ * Handlers are added stage by stage (Stage 1: me; Stage 2: notes; Stage 3: messages).
+ * Every handler receives an already verified, active user (see Auth.gs).
+ */
+var ACTIONS = {};
+
+function doGet() {
+  return jsonResponse_({ ok: true, service: SERVICE_NAME });
+}
+
+function doPost(e) {
+  try {
+    var request = parseRequest_(e);
+    var handler = Object.prototype.hasOwnProperty.call(ACTIONS, request.action)
+      ? ACTIONS[request.action]
+      : null;
+    if (!handler) {
+      throw apiError_('VALIDATION', 'Unknown action: ' + request.action);
+    }
+    // Every action starts with token + user verification. No exceptions.
+    var user = authenticate_(request.idToken);
+    var data = handler(user, request.payload || {});
+    return jsonResponse_({ ok: true, data: data === undefined ? null : data });
+  } catch (err) {
+    return jsonResponse_({ ok: false, error: toErrorBody_(err) });
+  }
+}
+
+function parseRequest_(e) {
+  var raw = e && e.postData && e.postData.contents;
+  if (!raw) throw apiError_('VALIDATION', 'Empty request body');
+  var body;
+  try {
+    body = JSON.parse(raw);
+  } catch (parseErr) {
+    throw apiError_('VALIDATION', 'Body must be valid JSON');
+  }
+  if (!body || typeof body.action !== 'string' || !body.action) {
+    throw apiError_('VALIDATION', 'Missing action');
+  }
+  return body;
+}
+
+/** Creates an error that is returned to the client with the given code. */
+function apiError_(code, message) {
+  var err = new Error(message);
+  err.apiCode = code;
+  return err;
+}
+
+function toErrorBody_(err) {
+  if (err && err.apiCode) {
+    return { code: err.apiCode, message: err.message };
+  }
+  console.error(err && err.stack ? err.stack : err);
+  return { code: 'INTERNAL', message: 'Internal error' };
+}
+
+function jsonResponse_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}

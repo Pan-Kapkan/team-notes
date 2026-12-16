@@ -1,0 +1,46 @@
+// The ONLY place the site talks to the backend.
+// One function per API action. Nothing outside this file knows about Apps Script.
+import { CONFIG, isApiConfigured } from './config.js';
+
+export class ApiError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+  }
+}
+
+// Body is JSON sent as text/plain to avoid a CORS preflight (Apps Script has no OPTIONS).
+async function call(action, payload = {}, idToken = null) {
+  if (!isApiConfigured()) {
+    throw new ApiError('INTERNAL', 'API_URL is not configured');
+  }
+  let response;
+  try {
+    response = await fetch(CONFIG.API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, idToken, payload }),
+    });
+  } catch (err) {
+    throw new ApiError('INTERNAL', 'Network error');
+  }
+  const json = await response.json().catch(() => null);
+  if (!json) throw new ApiError('INTERNAL', 'Invalid server response');
+  if (!json.ok) throw new ApiError(json.error?.code || 'INTERNAL', json.error?.message || '');
+  return json.data;
+}
+
+// Health check: GET returns { ok: true, service: "team-notes" }. No auth.
+export async function health() {
+  if (!isApiConfigured()) return { ok: false, reason: 'not_configured' };
+  try {
+    const res = await fetch(CONFIG.API_URL);
+    const json = await res.json();
+    return { ok: json.ok === true && json.service === 'team-notes' };
+  } catch (err) {
+    return { ok: false, reason: 'unreachable' };
+  }
+}
+
+// Actions are added stage by stage (see the API table in CLAUDE.md).
+// Stage 1: me. Stage 2: notes. Stage 3: messages.
