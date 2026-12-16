@@ -5,22 +5,47 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Team Notes</title>
   <link rel="stylesheet" href="css/styles.css">
+  <script src="https://accounts.google.com/gsi/client" async></script>
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
   <header class="topbar">
     <h1 class="logo">Team Notes</h1>
+    <div id="user-box" class="user-box" hidden>
+      <span id="user-name" class="user-name"></span>
+      <button type="button" id="btn-signout" class="btn btn-ghost">Вийти</button>
+    </div>
   </header>
 
   <main class="container">
-    <section id="screen-signin" class="card">
-      <h2>Простір нотаток для команди</h2>
-      <p>Особисті нотатки, стрічка команди та повідомлення колегам.</p>
-      <button type="button" class="btn" disabled>Увійти через Google</button>
-      <p class="muted">Вхід з’явиться на наступному етапі.</p>
+    <section id="screen-loading" class="card screen">
+      <p class="loading">Завантаження…</p>
     </section>
 
-    <p id="api-status" class="status" role="status" aria-live="polite"></p>
+    <section id="screen-signin" class="card screen" hidden>
+      <h2>Простір нотаток для команди</h2>
+      <p>Особисті нотатки, стрічка команди та повідомлення колегам.</p>
+      <div id="signin-button" class="signin-button"></div>
+      <p id="signin-message" class="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="screen-forbidden" class="card screen" hidden>
+      <h2>Немає доступу</h2>
+      <p>Ви увійшли як <strong id="forbidden-email"></strong>, але цієї адреси немає в списку команди.</p>
+      <p>Попросіть адміністратора додати вас.</p>
+      <button type="button" id="btn-other-account" class="btn btn-ghost">Увійти іншим акаунтом</button>
+    </section>
+
+    <section id="screen-error" class="card screen" hidden>
+      <h2>Щось пішло не так</h2>
+      <p id="error-message"></p>
+      <button type="button" id="btn-retry" class="btn">Спробувати ще раз</button>
+    </section>
+
+    <section id="screen-home" class="card screen" hidden>
+      <h2 id="welcome-title"></h2>
+      <p>Ви в команді<span id="welcome-role"></span>. Нотатки, стрічка та повідомлення з’являться на наступних етапах.</p>
+    </section>
   </main>
 
   <footer class="footer">
