@@ -4,7 +4,8 @@
 //   # Heading            ## Subheading        ### Small subheading
 //   - Bullet item        1. Numbered item     - [ ] To do / - [x] Done
 //   > Quote              ---  (divider)       anything else: a paragraph
-// Inline: **bold**, *italic*, ++underline++, ~~strikethrough~~, `code`, [text](https://link).
+// Inline: **bold**, *italic*, ++underline++, ~~strikethrough~~, `code`, [text](https://link),
+//         {red}coloured text{/} (colours: TEXT_COLORS), ![description](https://image).
 // A backslash escapes a markup character: \* \# \[ ...
 //
 // Rendering builds DOM nodes with textContent only. User text never goes through innerHTML,
@@ -93,9 +94,13 @@ export function toggleTodo(md, index, checked) {
 
 const PUNCT = /[!-/:-@[-`{-~]/;
 
+// Text colours: a fixed palette, stored by name and drawn by CSS (so they suit both themes).
+export const TEXT_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'];
+const COLOR_OPEN = new RegExp(`^\\{(${TEXT_COLORS.join('|')})\\}`);
+
 export function escapeInline(text) {
   return text
-    .replace(/[\\*`[\]]/g, '\\$&')
+    .replace(/[\\*`[\]{]/g, '\\$&')
     .replace(/~~/g, '\\~\\~')
     .replace(/\+\+/g, '\\+\\+');
 }
@@ -110,6 +115,16 @@ export function safeHref(url) {
   } catch (err) {
     return '';
   }
+}
+
+// Images only from http(s) addresses.
+export function safeImageSrc(url) {
+  const href = safeHref(url);
+  return /^https?:/i.test(href) ? href : '';
+}
+
+function unescapeText(s) {
+  return s.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 }
 
 // Length of the run of `ch` starting at i.
@@ -203,6 +218,32 @@ export function parseInline(s) {
       continue;
     }
 
+    if (ch === '{') {
+      const open = s.slice(i).match(COLOR_OPEN);
+      if (open) {
+        const from = i + open[0].length;
+        const close = scan(s, from, (j) => (s.startsWith('{/}', j) ? j : undefined));
+        if (close > from) {
+          push({ t: 'color', color: open[1], c: parseInline(s.slice(from, close)) });
+          i = close + 3;
+          continue;
+        }
+      }
+    }
+
+    if (ch === '!' && s[i + 1] === '[') {
+      const close = scan(s, i + 2, (j) => (s[j] === ']' ? j : undefined));
+      if (close !== -1 && s[close + 1] === '(') {
+        const end = s.indexOf(')', close + 2);
+        const src = end !== -1 ? safeImageSrc(s.slice(close + 2, end)) : '';
+        if (src) {
+          push({ t: 'img', src, alt: unescapeText(s.slice(i + 2, close)) });
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+
     if (ch === '[') {
       const close = scan(s, i + 1, (j) => (s[j] === ']' ? j : undefined));
       if (close !== -1 && s[close + 1] === '(') {
@@ -234,6 +275,13 @@ export function appendInline(parent, nodes) {
       const code = document.createElement('code');
       code.textContent = node.v;
       parent.append(code);
+    } else if (node.t === 'color') {
+      const span = document.createElement('span');
+      span.dataset.color = node.color;
+      appendInline(span, node.c);
+      parent.append(span);
+    } else if (node.t === 'img') {
+      parent.append(imageElement(node.src, node.alt));
     } else if (node.t === 'a') {
       const a = document.createElement('a');
       a.href = node.href;
@@ -247,6 +295,18 @@ export function appendInline(parent, nodes) {
       parent.append(tag);
     }
   });
+}
+
+// An image of a note. The address is checked again here, whoever calls it.
+export function imageElement(src, alt = '') {
+  const img = document.createElement('img');
+  const safe = safeImageSrc(src);
+  if (safe) img.src = safe;
+  img.alt = alt;
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.referrerPolicy = 'no-referrer';
+  return img;
 }
 
 // Inline DOM (from the editor) -> inline markup. Unknown elements keep only their text.
@@ -264,6 +324,17 @@ export function inlineFromDom(node) {
     if (tag === 'CODE') {
       const value = child.textContent.replace(/ /g, ' ');
       out += value && !value.includes('`') ? `\`${value}\`` : escapeInline(value);
+      return;
+    }
+    if (tag === 'IMG') {
+      const src = safeImageSrc(child.getAttribute('src'));
+      const alt = escapeInline((child.getAttribute('alt') || '').replace(/[\r\n]+/g, ' '));
+      if (src) out += `![${alt}](${src})`;
+      return;
+    }
+    if (tag === 'SPAN' && TEXT_COLORS.includes(child.dataset.color)) {
+      const text = inner();
+      out += text.trim() ? `{${child.dataset.color}}${text}{/}` : text;
       return;
     }
     if (tag === 'A') {
