@@ -27,6 +27,9 @@ function getActions_() {
     listFolders: actionListFolders_,
     saveFolder: actionSaveFolder_,
     deleteFolder: actionDeleteFolder_,
+    reorderFolders: actionReorderFolders_,
+    setGeneralFolderName: actionSetGeneralFolderName_,
+    listNoteVersions: actionListNoteVersions_,
     listTeam: actionListTeam_,
     getProfile: actionGetProfile_,
     updateProfile: actionUpdateProfile_

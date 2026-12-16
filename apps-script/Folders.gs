@@ -72,6 +72,48 @@ function actionDeleteFolder_(user, payload) {
   });
 }
 
+/**
+ * Action `reorderFolders`: saves the order of the author's own folders (`ids`, first to last).
+ * Every id must be the author's own non-deleted folder; folders not listed keep their place value.
+ */
+function actionReorderFolders_(user, payload) {
+  var ids = payload && payload.ids;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > FOLDERS_MAX) {
+    throw apiError_('VALIDATION', 'ids must be a non-empty list');
+  }
+  var seen = {};
+  ids.forEach(function (id) {
+    if (typeof id !== 'string' || !id || seen[id]) throw apiError_('VALIDATION', 'Invalid folder id');
+    seen[id] = true;
+  });
+  return withLock_(function () {
+    var byId = {};
+    ownFolders_(user, readRowsIfAny_('Folders')).forEach(function (row) { byId[cellText_(row.id)] = row; });
+    var updates = ids.map(function (id, index) {
+      var row = byId[id];
+      if (!row) throw apiError_('NOT_FOUND', 'Folder not found');
+      return { row: row._row, value: index + 1 };
+    });
+    updateColumn_('Folders', 'sort_order', updates);
+    return { count: updates.length };
+  });
+}
+
+/**
+ * Action `setGeneralFolderName`: renames the author's «Загальні» tab (notes without a folder).
+ * Stored in the author's own Users row. Returns { name }.
+ */
+function actionSetGeneralFolderName_(user, payload) {
+  var name = validateFolderName_(payload);
+  return withLock_(function () {
+    ensureColumns_('Users');
+    var row = findOwnUserRow_(user.email);
+    if (!row) throw apiError_('FORBIDDEN', 'User is not allowed');
+    updateRow_('Users', row._row, { general_folder: name });
+    return { name: name };
+  });
+}
+
 /** The author's own non-deleted folders. */
 function ownFolders_(user, rows) {
   return rows.filter(function (row) {

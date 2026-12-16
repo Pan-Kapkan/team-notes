@@ -67,7 +67,8 @@ export async function health() {
 // Actions are added stage by stage (see the API table in CLAUDE.md).
 // Stage 1: me. Stage 2: notes. Stage 3: messages.
 
-// Current user: { email, name, role, position, bio, avatar }.
+// Current user: { email, name, role, position, bio, avatar, general_folder }.
+// general_folder: own name of the «Загальні» tab, '' = default.
 // On the first sign-in the server sets the Google account picture as the avatar.
 export function me() {
   return call('me');
@@ -108,6 +109,21 @@ export function listFolders() {
 // Creates a folder (no id) or renames an own folder (name 1–50). Returns { id, name, created_at }.
 export function saveFolder({ id, name }) {
   return call('saveFolder', id ? { id, name } : { name });
+}
+
+// Saves the order of own folders: ids first to last. Returns { count }.
+export function reorderFolders(ids) {
+  return call('reorderFolders', { ids });
+}
+
+// Renames the «Загальні» tab (notes without a folder) for the current user. Returns { name }.
+export function setGeneralFolderName(name) {
+  return call('setGeneralFolderName', { name });
+}
+
+// Earlier versions of an own note, newest first: [{ id, title, body, created_at }].
+export function listNoteVersions(id) {
+  return call('listNoteVersions', { id });
 }
 
 // Deletes an own folder. Its notes stay, just without a folder. Returns { id, moved }.

@@ -4,10 +4,11 @@
 
 /** Sheet names and their headers (row 1). Single source of truth for the schema. */
 var SCHEMA = {
-  Users: ['email', 'name', 'role', 'active', 'created_at', 'position', 'bio', 'avatar'],
+  Users: ['email', 'name', 'role', 'active', 'created_at', 'position', 'bio', 'avatar', 'general_folder'],
   Notes: ['id', 'author_email', 'title', 'body', 'visibility', 'created_at', 'updated_at', 'deleted',
     'pinned', 'sort_order', 'folder_id'],
   Folders: ['id', 'author_email', 'name', 'created_at', 'updated_at', 'deleted', 'sort_order'],
+  NoteVersions: ['id', 'note_id', 'author_email', 'title', 'body', 'created_at'],
   Messages: ['id', 'from_email', 'to_email', 'body', 'created_at', 'read_at']
 };
 
