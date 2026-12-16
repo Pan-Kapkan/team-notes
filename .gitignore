@@ -1,0 +1,8 @@
+# Credentials: never commit
+.clasprc.json
+**/.clasprc.json
+*.credentials.json
+
+node_modules/
+.DS_Store
+Thumbs.db
