@@ -223,3 +223,72 @@ body {
   .tab { padding: 0.6rem 0.75rem; }
 }
 .note > :last-child { margin-bottom: 0; }
+
+/* Team page and profiles */
+a.btn { display: inline-block; text-decoration: none; }
+#team-list-view[hidden], #profile-view[hidden], .section-heading[hidden] { display: none; }
+
+.team-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.75rem;
+}
+
+.member {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.9rem 1rem;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.member:hover, .member:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 2px 8px rgba(47, 111, 222, 0.12);
+  outline: none;
+}
+
+.member-text { min-width: 0; }
+.member-name {
+  margin: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.member-meta { margin: 0; }
+
+.avatar {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.avatar-large { width: 4.5rem; height: 4.5rem; font-size: 1.5rem; }
+
+.profile { display: flex; align-items: center; gap: 1.25rem; margin-bottom: 1.5rem; }
+.profile-text { min-width: 0; }
+.profile-name { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
+.profile-facts { margin: 0; padding: 0; list-style: none; }
+.profile-facts li { margin: 0.1rem 0; overflow-wrap: anywhere; }
+.profile-facts a { color: var(--accent); }
+.profile-hint { margin: 0.5rem 0 0; }
+
+.section-heading { margin: 0 0 0.75rem; font-size: 1.05rem; }
+
+.author-link { color: inherit; font-weight: 600; text-decoration: none; }
+.author-link:hover { color: var(--accent); text-decoration: underline; }
+
+@media (max-width: 480px) {
+  .profile { flex-direction: column; align-items: flex-start; gap: 0.75rem; }
+}

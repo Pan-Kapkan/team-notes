@@ -79,7 +79,7 @@ export function listMyNotes() {
 }
 
 // Public notes of the whole team, newest first.
-// [{ id, title, body, author_name, mine, created_at, updated_at }]
+// [{ id, title, body, author_name, author_email, mine, created_at, updated_at }]
 export function listPublicNotes() {
   return call('listPublicNotes');
 }
@@ -92,4 +92,16 @@ export function saveNote({ id, title, body, visibility }) {
 // Soft-deletes an own note.
 export function deleteNote(id) {
   return call('deleteNote', { id });
+}
+
+// Active team members, sorted by name.
+// [{ email, name, role, joined_at, public_notes, me }]
+export function listTeam() {
+  return call('listTeam');
+}
+
+// A member's profile and their PUBLIC notes only, newest first.
+// { user: { email, name, role, joined_at, public_notes, me }, notes: [{ id, title, body, created_at, updated_at }] }
+export function getProfile(email) {
+  return call('getProfile', { email });
 }

@@ -1,11 +1,13 @@
 // UI: sections, rendering, events. User text is inserted via textContent only.
-import { me, listMyNotes, listPublicNotes, saveNote, deleteNote, ApiError } from './api.js';
+import {
+  me, listMyNotes, listPublicNotes, saveNote, deleteNote, listTeam, getProfile, ApiError,
+} from './api.js';
 import { initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenProfile, signOut } from './auth.js';
 import { isApiConfigured } from './config.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ['loading', 'signin', 'forbidden', 'error', 'home'];
-const TABS = ['my', 'feed'];
+const TABS = ['my', 'feed', 'team'];
 const BODY_MAX = 10000;
 const LONG_BODY = 600; // longer bodies are collapsed in lists
 const DRAFT_KEY = 'tn_note_draft'; // unsaved note kept across a forced re-sign-in
@@ -15,6 +17,8 @@ const state = {
   tab: 'my',
   myNotes: null, // null = not loaded yet
   feed: null,
+  team: null,
+  profileEmail: null, // set when a profile is open in the Team tab
   editingId: null, // null = new note
   busy: false,
 };
@@ -55,11 +59,12 @@ function showHome(user) {
   state.user = user;
   state.myNotes = null;
   state.feed = null;
+  state.team = null;
   setUserBox(user);
   $('welcome-title').textContent = `Привіт, ${user.name}!`;
   showScreen('home');
   closeEditor();
-  selectTab(tabFromHash());
+  openRoute(routeFromHash());
   restoreDraft();
 }
 
@@ -119,22 +124,48 @@ function handleSignOut() {
 
 // ---------- Tabs ----------
 
-function tabFromHash() {
-  const name = location.hash.replace('#', '');
-  return TABS.includes(name) ? name : 'my';
+// Routes: #my, #feed, #team, #team/<email> (a member's profile).
+function routeFromHash() {
+  const [name, ...rest] = location.hash.replace('#', '').split('/');
+  if (!TABS.includes(name)) return { tab: 'my', email: null };
+  let email = null;
+  if (name === 'team' && rest.length) {
+    try {
+      email = decodeURIComponent(rest.join('/')).trim().toLowerCase() || null;
+    } catch (err) {
+      email = null;
+    }
+  }
+  return { tab: name, email };
 }
 
-function selectTab(name) {
+function routeHash(tab, email) {
+  return email ? `#${tab}/${encodeURIComponent(email)}` : `#${tab}`;
+}
+
+function sameRoute(route) {
+  return route.tab === state.tab && (route.email || null) === (state.profileEmail || null);
+}
+
+function openRoute(route) {
+  selectTab(route.tab, route.email);
+}
+
+function selectTab(name, email = null) {
   state.tab = name;
+  state.profileEmail = name === 'team' ? email : null;
   document.querySelectorAll('.tab').forEach((btn) => {
     const active = btn.dataset.tab === name;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-current', active ? 'page' : 'false');
   });
   TABS.forEach((t) => { $(`tab-${t}`).hidden = t !== name; });
-  if (location.hash !== `#${name}`) history.replaceState(null, '', `#${name}`);
+  const hash = routeHash(name, state.profileEmail);
+  if (location.hash !== hash) history.replaceState(null, '', hash);
   if (name === 'my') loadMyNotes();
-  else loadFeed();
+  else if (name === 'feed') loadFeed();
+  else if (state.profileEmail) openProfile(state.profileEmail);
+  else showTeamList();
 }
 
 // ---------- Rendering ----------
@@ -207,8 +238,170 @@ function renderFeedNote(note) {
   const head = el('div', 'note-head');
   head.append(el('h3', 'note-title', note.title || 'Без назви'));
   if (note.mine) head.append(el('span', 'badge badge-mine', 'Ваша'));
-  card.append(head, noteMeta(note, note.author_name), noteBody(note.body));
+  const meta = noteMeta(note);
+  if (note.author_email) {
+    const author = el('a', 'author-link', note.author_name);
+    author.href = routeHash('team', note.author_email);
+    meta.prepend(author, ' · ');
+  } else if (note.author_name) {
+    meta.prepend(`${note.author_name} · `);
+  }
+  card.append(head, meta, noteBody(note.body));
   return card;
+}
+
+// Notes on a profile page: always public, author is the profile owner.
+function renderProfileNote(note) {
+  const card = el('article', 'card note');
+  const head = el('div', 'note-head');
+  head.append(el('h3', 'note-title', note.title || 'Без назви'));
+  card.append(head, noteMeta(note), noteBody(note.body));
+  return card;
+}
+
+// ---------- Team and profiles ----------
+
+const AVATAR_COLORS = ['#2f6fde', '#1f8a4c', '#a855f7', '#d9480f', '#0e7490', '#be185d', '#4d7c0f', '#7c3aed'];
+
+function initials(name) {
+  const words = String(name || '').replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean);
+  const letters = words.slice(0, 2).map((w) => Array.from(w)[0]).join('');
+  return (letters || '?').toUpperCase();
+}
+
+function avatar(member, large = false) {
+  const node = el('span', `avatar${large ? ' avatar-large' : ''}`, initials(member.name));
+  let hash = 0;
+  for (const ch of member.email) hash = (hash * 31 + ch.codePointAt(0)) >>> 0;
+  node.style.background = AVATAR_COLORS[hash % AVATAR_COLORS.length];
+  node.setAttribute('aria-hidden', 'true');
+  return node;
+}
+
+// 1 нотатка, 2 нотатки, 5 нотаток
+function notesCount(n) {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  let word = 'нотаток';
+  if (mod10 === 1 && mod100 !== 11) word = 'нотатка';
+  else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) word = 'нотатки';
+  return `${n} ${word}`;
+}
+
+function roleText(role) {
+  return role === 'admin' ? 'Адміністратор' : 'Учасник';
+}
+
+const dayFormat = new Intl.DateTimeFormat('uk-UA', { dateStyle: 'long' });
+
+function renderMember(member) {
+  const card = el('a', 'card member');
+  card.href = routeHash('team', member.email);
+  const text = el('div', 'member-text');
+  const name = el('p', 'member-name', member.name);
+  text.append(name);
+  const meta = [roleText(member.role), `${notesCount(member.public_notes)} у стрічці`];
+  if (member.me) meta.unshift('Це ви');
+  text.append(el('p', 'member-meta muted', meta.join(' · ')));
+  card.append(avatar(member), text);
+  return card;
+}
+
+function renderTeam() {
+  const list = $('team-list');
+  list.replaceChildren(...(state.team || []).map(renderMember));
+  if (state.team && state.team.length === 0) {
+    list.append(el('p', 'empty muted', 'У команді поки нікого немає.'));
+  }
+}
+
+function showTeamList() {
+  $('team-list-view').hidden = false;
+  $('profile-view').hidden = true;
+  if (state.team) renderTeam();
+  loadTeam();
+}
+
+async function loadTeam() {
+  const status = $('team-status');
+  setStatus(status, 'Завантаження…');
+  try {
+    const team = await listTeam();
+    if (state.tab !== 'team' || state.profileEmail) return; // user moved on
+    state.team = team;
+    setStatus(status, '');
+    renderTeam();
+  } catch (err) {
+    if (handleSessionError(err)) return;
+    setStatus(status, errorText(err), 'error');
+  }
+}
+
+function renderProfile(user, notes) {
+  const card = el('div', 'profile');
+  const text = el('div', 'profile-text');
+  const name = el('h2', 'profile-name', user.name);
+  if (user.me) name.append(el('span', 'badge badge-mine', 'Це ви'));
+  text.append(name);
+
+  const facts = el('ul', 'profile-facts muted');
+  const mail = el('a', '', user.email);
+  mail.href = `mailto:${user.email}`;
+  const mailItem = el('li');
+  mailItem.append(mail);
+  facts.append(mailItem, el('li', '', roleText(user.role)));
+  const joined = new Date(user.joined_at);
+  if (user.joined_at && !Number.isNaN(joined.getTime())) {
+    facts.append(el('li', '', `У команді з ${dayFormat.format(joined)}`));
+  }
+  facts.append(el('li', '', `${notesCount(user.public_notes)} у стрічці`));
+  text.append(facts);
+  if (user.me) {
+    text.append(el('p', 'profile-hint muted',
+      'Так ваш профіль бачать колеги: лише публічні нотатки. Приховані — у «Мої нотатки».'));
+  }
+  card.append(avatar(user, true), text);
+  $('profile-card').replaceChildren(card);
+
+  $('profile-notes-heading').hidden = false;
+  const list = $('profile-notes');
+  list.replaceChildren(...notes.map(renderProfileNote));
+  if (notes.length === 0) {
+    list.append(el('p', 'empty muted', user.me
+      ? 'У вас поки немає публічних нотаток.'
+      : 'Тут поки немає публічних нотаток.'));
+  }
+}
+
+async function openProfile(email) {
+  $('team-list-view').hidden = true;
+  $('profile-view').hidden = false;
+  $('profile-card').replaceChildren();
+  $('profile-notes').replaceChildren();
+  $('profile-notes-heading').hidden = true;
+  const status = $('profile-status');
+
+  // Show what we already know while the full profile loads.
+  const known = (state.team || []).find((m) => m.email === email);
+  if (known) {
+    $('profile-card').replaceChildren(el('h2', 'profile-name', known.name));
+  }
+  setStatus(status, 'Завантаження…');
+  try {
+    const profile = await getProfile(email);
+    if (state.profileEmail !== email) return; // user opened something else
+    setStatus(status, '');
+    renderProfile(profile.user, profile.notes);
+  } catch (err) {
+    if (handleSessionError(err)) return;
+    if (state.profileEmail !== email) return;
+    if (errorCode(err) === 'NOT_FOUND') {
+      $('profile-card').replaceChildren();
+      setStatus(status, 'Такого колеги немає в команді або його акаунт вимкнено.', 'error');
+    } else {
+      setStatus(status, errorText(err), 'error');
+    }
+  }
 }
 
 function renderMyNotes() {
@@ -394,12 +587,17 @@ function bindEvents() {
     btn.addEventListener('click', () => selectTab(btn.dataset.tab));
   });
   window.addEventListener('hashchange', () => {
-    if (state.user && tabFromHash() !== state.tab) selectTab(tabFromHash());
+    const route = routeFromHash();
+    if (state.user && !sameRoute(route)) openRoute(route);
   });
 
   $('btn-new-note').addEventListener('click', () => openEditor());
   $('btn-reload-my').addEventListener('click', loadMyNotes);
   $('btn-reload-feed').addEventListener('click', loadFeed);
+  $('btn-reload-team').addEventListener('click', loadTeam);
+  $('btn-reload-profile').addEventListener('click', () => {
+    if (state.profileEmail) openProfile(state.profileEmail);
+  });
   $('btn-cancel-note').addEventListener('click', cancelEditor);
   $('note-editor').addEventListener('submit', submitEditor);
   $('note-body').addEventListener('input', updateCounter);
