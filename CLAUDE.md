@@ -86,7 +86,9 @@ apps-script/
 | `me` | — | поточний користувач `{email, name, role}` |
 | `listUsers` | — | активні колеги `{email, name}` (для вибору адресата) |
 | `listMyNotes` | — | усі нотатки автора (public + private), без видалених: `[{id, title, body, visibility, created_at, updated_at}]` |
-| `listPublicNotes` | — | публічні нотатки всіх, з іменем автора, нові зверху: `[{id, title, body, author_name, mine, created_at, updated_at}]` |
+| `listPublicNotes` | — | публічні нотатки всіх, з іменем автора, нові зверху: `[{id, title, body, author_name, author_email, mine, created_at, updated_at}]` |
+| `listTeam` | — | активні члени команди за іменем: `[{email, name, role, joined_at, public_notes, me}]` |
+| `getProfile` | `{email}` | профіль активного колеги та **лише його публічні** нотатки, нові зверху: `{user: {email, name, role, joined_at, public_notes, me}, notes: [{id, title, body, created_at, updated_at}]}`. Неактивний/невідомий → `NOT_FOUND` |
 | `saveNote` | `{id?, title, body, visibility}` | створити (без id) або оновити свою; повертає збережену нотатку. Чужа чи видалена → `NOT_FOUND` |
 | `deleteNote` | `{id}` | м'яко видалити свою |
 | `listInbox` | — | вхідні повідомлення |
@@ -120,7 +122,7 @@ Script Properties (не в коді): `CLIENT_ID`, `SPREADSHEET_ID`.
 
 ## Фронтенд
 
-- Розділи: «Мої нотатки», «Стрічка команди», «Повідомлення» (з лічильником непрочитаних), кнопка «Ігри».
+- Розділи: «Мої нотатки», «Стрічка команди», «Команда» (список колег → профіль з публічними нотатками), «Повідомлення» (з лічильником непрочитаних), кнопка «Ігри».
 - Без входу показується лише екран «Увійти через Google». Після входу — `me`; якщо `FORBIDDEN` — зрозуміле повідомлення «Попросіть адміністратора додати вас».
 - ID token живе ~1 годину: при `UNAUTHENTICATED` тихо оновити токен або попросити увійти знову.
 - Стан завантаження й помилок — завжди видимий (запити до Apps Script тривають 1–2 с).

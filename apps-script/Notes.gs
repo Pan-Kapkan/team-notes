@@ -33,6 +33,7 @@ function actionListPublicNotes_(user) {
         title: cellText_(row.title),
         body: cellText_(row.body),
         author_name: names[email] || email,
+        author_email: email,
         mine: email === user.email,
         created_at: cellText_(row.created_at),
         updated_at: cellText_(row.updated_at)

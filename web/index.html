@@ -48,6 +48,7 @@
       <nav class="tabs" aria-label="Розділи">
         <button type="button" class="tab" data-tab="my" aria-controls="tab-my">Мої нотатки</button>
         <button type="button" class="tab" data-tab="feed" aria-controls="tab-feed">Стрічка команди</button>
+        <button type="button" class="tab" data-tab="team" aria-controls="tab-team">Команда</button>
       </nav>
 
       <div id="tab-my" class="tab-panel">
@@ -95,6 +96,27 @@
         </div>
         <p id="feed-status" class="status" role="status" aria-live="polite"></p>
         <div id="feed-list" class="note-list"></div>
+      </div>
+
+      <div id="tab-team" class="tab-panel" hidden>
+        <div id="team-list-view">
+          <div class="toolbar">
+            <button type="button" id="btn-reload-team" class="btn btn-ghost">Оновити</button>
+          </div>
+          <p id="team-status" class="status" role="status" aria-live="polite"></p>
+          <div id="team-list" class="team-list"></div>
+        </div>
+
+        <div id="profile-view" hidden>
+          <div class="toolbar">
+            <a href="#team" class="btn btn-ghost">← До команди</a>
+            <button type="button" id="btn-reload-profile" class="btn btn-ghost">Оновити</button>
+          </div>
+          <p id="profile-status" class="status" role="status" aria-live="polite"></p>
+          <div id="profile-card"></div>
+          <h3 id="profile-notes-heading" class="section-heading" hidden>Публічні нотатки</h3>
+          <div id="profile-notes" class="note-list"></div>
+        </div>
       </div>
     </section>
   </main>

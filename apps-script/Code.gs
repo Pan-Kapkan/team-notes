@@ -20,7 +20,9 @@ function getActions_() {
     listMyNotes: actionListMyNotes_,
     listPublicNotes: actionListPublicNotes_,
     saveNote: actionSaveNote_,
-    deleteNote: actionDeleteNote_
+    deleteNote: actionDeleteNote_,
+    listTeam: actionListTeam_,
+    getProfile: actionGetProfile_
   };
 }
 
