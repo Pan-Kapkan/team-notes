@@ -95,13 +95,19 @@ export function deleteNote(id) {
 }
 
 // Active team members, sorted by name.
-// [{ email, name, role, joined_at, public_notes, me }]
+// [{ email, name, role, joined_at, position, bio, public_notes, me }]
 export function listTeam() {
   return call('listTeam');
 }
 
 // A member's profile and their PUBLIC notes only, newest first.
-// { user: { email, name, role, joined_at, public_notes, me }, notes: [{ id, title, body, created_at, updated_at }] }
+// { user: { email, name, role, joined_at, position, bio, public_notes, me }, notes: [{ id, title, body, created_at, updated_at }] }
 export function getProfile(email) {
   return call('getProfile', { email });
+}
+
+// Updates the current user's own profile. Email and role cannot be changed.
+// Returns the updated user, same shape as getProfile().user.
+export function updateProfile({ name, position, bio }) {
+  return call('updateProfile', { name, position, bio });
 }

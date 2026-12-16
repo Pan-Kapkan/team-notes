@@ -24,6 +24,11 @@ function setupSheets() {
       sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
       sheet.setFrozenRows(1);
       report.push(name + ': headers written');
+    } else if (current.length < headers.length &&
+        current.join('|') === headers.slice(0, current.length).join('|')) {
+      // An older sheet: only new columns are missing at the end. Add them, keep the data.
+      var added = ensureColumns_(name);
+      report.push(name + ': columns added: ' + added.join(', '));
     } else if (current.join('|') !== headers.join('|')) {
       report.push(name + ': WARNING headers differ, left as is. Expected: ' + headers.join(', '));
     } else {

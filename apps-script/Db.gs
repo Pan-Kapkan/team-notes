@@ -4,7 +4,7 @@
 
 /** Sheet names and their headers (row 1). Single source of truth for the schema. */
 var SCHEMA = {
-  Users: ['email', 'name', 'role', 'active', 'created_at'],
+  Users: ['email', 'name', 'role', 'active', 'created_at', 'position', 'bio'],
   Notes: ['id', 'author_email', 'title', 'body', 'visibility', 'created_at', 'updated_at', 'deleted'],
   Messages: ['id', 'from_email', 'to_email', 'body', 'created_at', 'read_at']
 };
@@ -71,6 +71,22 @@ function updateRow_(name, rowIndex, fields) {
     cell.setNumberFormat('@');
     cell.setValue(toCellValue_(fields[key]));
   });
+}
+
+/**
+ * Appends schema columns that an older sheet does not have yet (e.g. Users.position, Users.bio),
+ * after the existing headers. Never removes or reorders anything. Call inside withLock_.
+ */
+function ensureColumns_(name) {
+  var sheet = getSheet_(name);
+  var headers = getHeaders_(sheet);
+  var missing = SCHEMA[name].filter(function (h) { return headers.indexOf(h) === -1; });
+  if (missing.length === 0) return [];
+  var start = headers.length + 1;
+  var needed = start + missing.length - 1 - sheet.getMaxColumns();
+  if (needed > 0) sheet.insertColumnsAfter(sheet.getMaxColumns(), needed);
+  sheet.getRange(1, start, 1, missing.length).setValues([missing]).setFontWeight('bold');
+  return missing;
 }
 
 function getHeaders_(sheet) {

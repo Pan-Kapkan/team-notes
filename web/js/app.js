@@ -1,6 +1,7 @@
 // UI: sections, rendering, events. User text is inserted via textContent only.
 import {
-  me, listMyNotes, listPublicNotes, saveNote, deleteNote, listTeam, getProfile, ApiError,
+  me, listMyNotes, listPublicNotes, saveNote, deleteNote, listTeam, getProfile, updateProfile,
+  ApiError,
 } from './api.js';
 import { initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenProfile, signOut } from './auth.js';
 import { isApiConfigured } from './config.js';
@@ -19,6 +20,7 @@ const state = {
   feed: null,
   team: null,
   profileEmail: null, // set when a profile is open in the Team tab
+  profile: null, // { user, notes } of the open profile
   editingId: null, // null = new note
   busy: false,
 };
@@ -148,6 +150,7 @@ function sameRoute(route) {
 }
 
 function openRoute(route) {
+  if ($('profile-dialog').open && !state.busy) $('profile-dialog').close();
   selectTab(route.tab, route.email);
 }
 
@@ -300,7 +303,7 @@ function renderMember(member) {
   const text = el('div', 'member-text');
   const name = el('p', 'member-name', member.name);
   text.append(name);
-  const meta = [roleText(member.role), `${notesCount(member.public_notes)} у стрічці`];
+  const meta = [member.position || roleText(member.role), `${notesCount(member.public_notes)} у стрічці`];
   if (member.me) meta.unshift('Це ви');
   text.append(el('p', 'member-meta muted', meta.join(' · ')));
   card.append(avatar(member), text);
@@ -343,6 +346,7 @@ function renderProfile(user, notes) {
   const name = el('h2', 'profile-name', user.name);
   if (user.me) name.append(el('span', 'badge badge-mine', 'Це ви'));
   text.append(name);
+  if (user.position) text.append(el('p', 'profile-position', user.position));
 
   const facts = el('ul', 'profile-facts muted');
   const mail = el('a', '', user.email);
@@ -356,8 +360,14 @@ function renderProfile(user, notes) {
   }
   facts.append(el('li', '', `${notesCount(user.public_notes)} у стрічці`));
   text.append(facts);
+  if (user.bio) text.append(el('p', 'profile-bio', user.bio));
   if (user.me) {
-    text.append(el('p', 'profile-hint muted',
+    const actions = el('div', 'actions profile-actions');
+    const edit = el('button', 'btn btn-small', 'Редагувати профіль');
+    edit.type = 'button';
+    edit.addEventListener('click', () => openProfileDialog(user));
+    actions.append(edit);
+    text.append(actions, el('p', 'profile-hint muted',
       'Так ваш профіль бачать колеги: лише публічні нотатки. Приховані — у «Мої нотатки».'));
   }
   card.append(avatar(user, true), text);
@@ -391,6 +401,7 @@ async function openProfile(email) {
     const profile = await getProfile(email);
     if (state.profileEmail !== email) return; // user opened something else
     setStatus(status, '');
+    state.profile = profile;
     renderProfile(profile.user, profile.notes);
   } catch (err) {
     if (handleSessionError(err)) return;
@@ -401,6 +412,98 @@ async function openProfile(email) {
     } else {
       setStatus(status, errorText(err), 'error');
     }
+  }
+}
+
+// ---------- Profile edit dialog ----------
+
+const PROFILE_BIO_MAX = 1000;
+
+function profileFormValues() {
+  return {
+    name: $('profile-name').value,
+    position: $('profile-position').value,
+    bio: $('profile-bio').value,
+  };
+}
+
+function updateBioCounter() {
+  const length = $('profile-bio').value.length;
+  $('profile-bio-count').textContent = length > PROFILE_BIO_MAX * 0.8 ? `${length} / ${PROFILE_BIO_MAX}` : '';
+}
+
+function openProfileDialog(user) {
+  $('profile-name').value = user.name || '';
+  $('profile-position').value = user.position || '';
+  $('profile-bio').value = user.bio || '';
+  $('profile-readonly').textContent = `${user.email} · ${roleText(user.role)}`;
+  $('profile-form').dataset.initial = JSON.stringify(profileFormValues());
+  setStatus($('profile-form-status'), '');
+  setProfileFormBusy(false);
+  updateBioCounter();
+  $('profile-dialog').showModal();
+  $('profile-name').focus();
+}
+
+function isProfileFormDirty() {
+  return JSON.stringify(profileFormValues()) !== $('profile-form').dataset.initial;
+}
+
+function closeProfileDialog() {
+  if (state.busy) return;
+  if (isProfileFormDirty() && !confirm('Скасувати зміни профілю?')) return;
+  $('profile-dialog').close();
+}
+
+function setProfileFormBusy(busy) {
+  state.busy = busy;
+  $('profile-form').querySelectorAll('input, textarea, button').forEach((node) => {
+    node.disabled = busy;
+  });
+}
+
+async function submitProfile(event) {
+  event.preventDefault();
+  if (state.busy) return;
+  const values = profileFormValues();
+  const name = values.name.trim().replace(/\s+/g, ' ');
+  const position = values.position.trim().replace(/\s+/g, ' ');
+  const bio = values.bio.trim();
+  const status = $('profile-form-status');
+
+  if (!name) return setStatus(status, 'Вкажіть ім’я.', 'error');
+  if (name.length > 100) return setStatus(status, 'Ім’я довше за 100 символів.', 'error');
+  if (position.length > 100) return setStatus(status, 'Посада довша за 100 символів.', 'error');
+  if (bio.length > PROFILE_BIO_MAX) {
+    return setStatus(status, `«Про себе» довше за ${PROFILE_BIO_MAX} символів.`, 'error');
+  }
+
+  setProfileFormBusy(true);
+  setStatus(status, 'Зберігаю…');
+  try {
+    const user = await updateProfile({ name, position, bio });
+    setProfileFormBusy(false);
+    $('profile-dialog').close();
+    state.user = { ...state.user, name: user.name };
+    setUserBox(state.user);
+    $('welcome-title').textContent = `Привіт, ${user.name}!`;
+    state.team = null;
+    state.feed = null;
+    if (state.profile && state.profileEmail === user.email) {
+      state.profile = { ...state.profile, user };
+      renderProfile(user, state.profile.notes);
+    }
+    setStatus($('profile-status'), 'Профіль збережено.', 'ok');
+  } catch (err) {
+    setProfileFormBusy(false);
+    if (handleSessionError(err)) {
+      $('profile-dialog').close();
+      return;
+    }
+    const text = errorCode(err) === 'VALIDATION'
+      ? 'Сервер не прийняв дані. Перевірте довжину полів.'
+      : errorText(err);
+    setStatus(status, text, 'error');
   }
 }
 
@@ -595,6 +698,13 @@ function bindEvents() {
   $('btn-reload-my').addEventListener('click', loadMyNotes);
   $('btn-reload-feed').addEventListener('click', loadFeed);
   $('btn-reload-team').addEventListener('click', loadTeam);
+  $('profile-form').addEventListener('submit', submitProfile);
+  $('btn-cancel-profile').addEventListener('click', closeProfileDialog);
+  $('profile-bio').addEventListener('input', updateBioCounter);
+  $('profile-dialog').addEventListener('cancel', (event) => {
+    event.preventDefault(); // Esc: same checks as the Cancel button
+    closeProfileDialog();
+  });
   $('btn-reload-profile').addEventListener('click', () => {
     if (state.profileEmail) openProfile(state.profileEmail);
   });

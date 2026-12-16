@@ -22,7 +22,8 @@ function getActions_() {
     saveNote: actionSaveNote_,
     deleteNote: actionDeleteNote_,
     listTeam: actionListTeam_,
-    getProfile: actionGetProfile_
+    getProfile: actionGetProfile_,
+    updateProfile: actionUpdateProfile_
   };
 }
 

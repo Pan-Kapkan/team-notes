@@ -1,6 +1,8 @@
 /**
- * Users: lookup of active users and the actions `me`, `listTeam`, `getProfile`
- * (and `listUsers` in Stage 3).
+ * Users: lookup of active users and the actions `me`, `listTeam`, `getProfile`,
+ * `updateProfile` (and `listUsers` in Stage 3).
+ * A user may edit only their own name, position and bio. Email (the Google identity)
+ * and role (set by an admin in the sheet) are never editable through the API.
  * Emails are stored and compared in lower case.
  */
 
@@ -62,7 +64,9 @@ function activeUsers_() {
         email: email,
         name: cellText_(row.name).trim() || email,
         role: String(row.role || '').trim().toLowerCase() === 'admin' ? 'admin' : 'member',
-        joined_at: cellText_(row.created_at)
+        joined_at: cellText_(row.created_at),
+        position: cellText_(row.position).trim(),
+        bio: cellText_(row.bio).trim()
       };
     })
     .sort(function (a, b) { return a.name.localeCompare(b.name, 'uk'); });
@@ -121,4 +125,55 @@ function actionGetProfile_(user, payload) {
   member.public_notes = notes.length;
   member.me = email === user.email;
   return { user: member, notes: notes };
+}
+
+var PROFILE_NAME_MAX = 100;
+var PROFILE_POSITION_MAX = 100;
+var PROFILE_BIO_MAX = 1000;
+
+/**
+ * Action `updateProfile`: the current user edits their own name, position and bio.
+ * The row is found by the email from the token; email and role in the payload are ignored.
+ * Returns the updated profile user (same shape as in getProfile).
+ */
+function actionUpdateProfile_(user, payload) {
+  var fields = validateProfile_(payload);
+  return withLock_(function () {
+    ensureColumns_('Users');
+    var rows = readRows_('Users');
+    var row = null;
+    for (var i = 0; i < rows.length; i++) {
+      if (normalizeEmail_(rows[i].email) === user.email && isTrue_(rows[i].active)) {
+        row = rows[i];
+        break;
+      }
+    }
+    if (!row) throw apiError_('FORBIDDEN', 'User is not allowed');
+    updateRow_('Users', row._row, fields);
+
+    var member = null;
+    activeUsers_().forEach(function (m) { if (m.email === user.email) member = m; });
+    member.public_notes = publicNoteCounts_()[user.email] || 0;
+    member.me = true;
+    return member;
+  });
+}
+
+function validateProfile_(payload) {
+  if (!payload || typeof payload !== 'object') throw apiError_('VALIDATION', 'Missing payload');
+  var text = function (value) { return typeof value === 'string' ? value.trim() : ''; };
+  var name = text(payload.name).replace(/\s+/g, ' ');
+  var position = text(payload.position).replace(/\s+/g, ' ');
+  var bio = text(payload.bio);
+  if (!name) throw apiError_('VALIDATION', 'Name is required');
+  if (name.length > PROFILE_NAME_MAX) {
+    throw apiError_('VALIDATION', 'Name is longer than ' + PROFILE_NAME_MAX + ' characters');
+  }
+  if (position.length > PROFILE_POSITION_MAX) {
+    throw apiError_('VALIDATION', 'Position is longer than ' + PROFILE_POSITION_MAX + ' characters');
+  }
+  if (bio.length > PROFILE_BIO_MAX) {
+    throw apiError_('VALIDATION', 'Bio is longer than ' + PROFILE_BIO_MAX + ' characters');
+  }
+  return { name: name, position: position, bio: bio };
 }
