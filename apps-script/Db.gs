@@ -5,7 +5,8 @@
 /** Sheet names and their headers (row 1). Single source of truth for the schema. */
 var SCHEMA = {
   Users: ['email', 'name', 'role', 'active', 'created_at', 'position', 'bio', 'avatar'],
-  Notes: ['id', 'author_email', 'title', 'body', 'visibility', 'created_at', 'updated_at', 'deleted'],
+  Notes: ['id', 'author_email', 'title', 'body', 'visibility', 'created_at', 'updated_at', 'deleted',
+    'pinned', 'sort_order'],
   Messages: ['id', 'from_email', 'to_email', 'body', 'created_at', 'read_at']
 };
 
@@ -71,6 +72,27 @@ function updateRow_(name, rowIndex, fields) {
     cell.setNumberFormat('@');
     cell.setValue(toCellValue_(fields[key]));
   });
+}
+
+/**
+ * Writes many cells of one column in a single call (updates: [{ row, value }], rows 1-based).
+ * Much faster than one setValue per cell. Call inside withLock_.
+ */
+function updateColumn_(name, header, updates) {
+  if (updates.length === 0) return;
+  var sheet = getSheet_(name);
+  var col = getHeaders_(sheet).indexOf(header);
+  if (col === -1) throw new Error('Unknown column "' + header + '" in ' + name);
+  var first = Math.min.apply(null, updates.map(function (u) { return u.row; }));
+  var last = Math.max.apply(null, updates.map(function (u) { return u.row; }));
+  var range = sheet.getRange(first, col + 1, last - first + 1, 1);
+  // Untouched cells are written back as they are, with the formula guard kept.
+  var values = range.getValues().map(function (r) {
+    return [typeof r[0] === 'string' ? sanitizeCell_(r[0]) : r[0]];
+  });
+  updates.forEach(function (u) { values[u.row - first][0] = toCellValue_(u.value); });
+  range.setNumberFormat('@');
+  range.setValues(values);
 }
 
 /**

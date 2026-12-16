@@ -73,8 +73,10 @@ export function me() {
   return call('me');
 }
 
-// All notes of the current user (public + private), newest change first.
-// [{ id, title, body, visibility, created_at, updated_at }]
+// All notes of the current user (public + private), in their own order:
+// pinned first, then the order set by reorderNotes, new notes on top.
+// [{ id, title, body, visibility, pinned, created_at, updated_at }]
+// body is plain text with light markup (see rich.js), never HTML.
 export function listMyNotes() {
   return call('listMyNotes');
 }
@@ -93,6 +95,16 @@ export function saveNote({ id, title, body, visibility }) {
 // Soft-deletes an own note.
 export function deleteNote(id) {
   return call('deleteNote', { id });
+}
+
+// Pins an own note to the top of the list (pinned = true) or unpins it. Returns the note.
+export function setNotePinned(id, pinned) {
+  return call('setNotePinned', { id, pinned });
+}
+
+// Saves the order of own notes: ids top first. Returns { count }.
+export function reorderNotes(ids) {
+  return call('reorderNotes', { ids });
 }
 
 // Active team members, sorted by name.

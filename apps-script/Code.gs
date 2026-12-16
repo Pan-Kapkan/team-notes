@@ -21,6 +21,8 @@ function getActions_() {
     listPublicNotes: actionListPublicNotes_,
     saveNote: actionSaveNote_,
     deleteNote: actionDeleteNote_,
+    setNotePinned: actionSetNotePinned_,
+    reorderNotes: actionReorderNotes_,
     listTeam: actionListTeam_,
     getProfile: actionGetProfile_,
     updateProfile: actionUpdateProfile_

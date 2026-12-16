@@ -62,11 +62,12 @@
             <span>Заголовок</span>
             <input id="note-title" type="text" maxlength="200" autocomplete="off">
           </label>
-          <label class="field">
-            <span>Текст</span>
-            <textarea id="note-body" rows="8" maxlength="10000"></textarea>
+          <div class="field">
+            <span id="note-body-label">Текст</span>
+            <div id="note-body" class="rich-host"></div>
+            <span class="editor-hint muted">Підказка: на початку рядка наберіть «# », «## », «- », «1. » або «[] » і пробіл.</span>
             <span id="note-body-count" class="counter muted"></span>
-          </label>
+          </div>
           <fieldset class="field visibility">
             <legend>Хто бачить</legend>
             <label class="choice">
@@ -75,7 +76,7 @@
             </label>
             <label class="choice">
               <input type="radio" name="visibility" value="public">
-              <span><strong>Публічна</strong> <span class="muted">— уся команда, у стрічці</span></span>
+              <span><strong>Публічна</strong> <span class="muted">— колеги бачать у вашому профілі</span></span>
             </label>
           </fieldset>
           <p id="editor-status" class="status" role="status" aria-live="polite"></p>
