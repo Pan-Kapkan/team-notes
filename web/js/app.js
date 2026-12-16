@@ -1,8 +1,10 @@
 // UI: sections, rendering, events. User text is inserted via textContent only.
 import {
-  me, listMyNotes, saveNote, deleteNote, listTeam, getProfile, updateProfile,
+  me, listMyNotes, saveNote, deleteNote, setNotePinned, reorderNotes, listTeam, getProfile, updateProfile,
   ApiError,
 } from './api.js';
+import { renderRich, toggleTodo } from './rich.js';
+import { createRichEditor } from './editor.js';
 import { initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenProfile, signOut } from './auth.js';
 import { isApiConfigured } from './config.js';
 
@@ -10,7 +12,6 @@ const $ = (id) => document.getElementById(id);
 const SCREENS = ['loading', 'signin', 'forbidden', 'error', 'home'];
 const TABS = ['my', 'team'];
 const BODY_MAX = 10000;
-const LONG_BODY = 600; // longer bodies are collapsed in lists
 const DRAFT_KEY = 'tn_note_draft'; // unsaved note kept across a forced re-sign-in
 
 const state = {
@@ -21,6 +22,7 @@ const state = {
   profileEmail: null, // set when a profile is open in the Team tab
   profile: null, // { user, notes } of the open profile
   editingId: null, // null = new note
+  expanded: new Set(), // ids of long notes opened with «Показати повністю»
   busy: false,
 };
 
@@ -188,22 +190,45 @@ function el(tag, className, text) {
   return node;
 }
 
-function noteBody(text) {
+// Note text with formatting, checklists and foldable headings (see rich.js).
+// onToggle(index, checked) makes checkboxes clickable; without it they are read-only.
+function noteBody(note, onToggle = null) {
   const wrap = el('div', 'note-body-wrap');
-  if (!text) return wrap;
-  const body = el('p', 'note-body', text);
-  wrap.append(body);
-  if (text.length > LONG_BODY) {
-    body.classList.add('collapsed');
-    const toggle = el('button', 'link-btn', 'Показати повністю');
-    toggle.type = 'button';
-    toggle.addEventListener('click', () => {
-      const collapsed = body.classList.toggle('collapsed');
-      toggle.textContent = collapsed ? 'Показати повністю' : 'Згорнути';
-    });
-    wrap.append(toggle);
-  }
+  if (!note.body) return wrap;
+  const body = renderRich(note.body, {
+    foldKey: note.id,
+    onToggle,
+    onLayout: () => updateClamp(wrap),
+  });
+  body.classList.add('note-body');
+  const expanded = state.expanded.has(note.id);
+  body.classList.toggle('collapsed', !expanded);
+  const toggle = el('button', 'link-btn', expanded ? 'Згорнути' : 'Показати повністю');
+  toggle.type = 'button';
+  toggle.hidden = true;
+  toggle.addEventListener('click', () => {
+    const collapsed = body.classList.toggle('collapsed');
+    if (collapsed) state.expanded.delete(note.id); else state.expanded.add(note.id);
+    toggle.textContent = collapsed ? 'Показати повністю' : 'Згорнути';
+    updateClamp(wrap);
+  });
+  wrap.append(body, toggle);
   return wrap;
+}
+
+// Long notes are cut in lists; the toggle shows only when something is actually hidden.
+function updateClamp(wrap) {
+  const body = wrap.querySelector('.note-body');
+  const toggle = wrap.querySelector('.link-btn');
+  if (!body || !toggle) return;
+  const collapsed = body.classList.contains('collapsed');
+  const overflowing = collapsed && body.scrollHeight > body.clientHeight + 4;
+  body.classList.toggle('overflowing', overflowing);
+  toggle.hidden = collapsed && !overflowing;
+}
+
+function updateClamps(container) {
+  requestAnimationFrame(() => container.querySelectorAll('.note-body-wrap').forEach(updateClamp));
 }
 
 function noteMeta(note, prefix) {
@@ -217,13 +242,14 @@ function noteMeta(note, prefix) {
 }
 
 function renderMyNote(note) {
-  const card = el('article', 'card note');
+  const card = el('article', `card note${note.pinned ? ' pinned' : ''}`);
+  card.dataset.id = note.id;
   const head = el('div', 'note-head');
-  head.append(el('h3', 'note-title', note.title || 'Без назви'));
+  head.append(dragHandle(note, card), el('h3', 'note-title', note.title || 'Без назви'));
   const isPublic = note.visibility === 'public';
   head.append(el('span', `badge ${isPublic ? 'badge-public' : 'badge-private'}`,
-    isPublic ? 'Публічна' : 'Прихована'));
-  card.append(head, noteMeta(note), noteBody(note.body));
+    isPublic ? 'Публічна' : 'Прихована'), pinButton(note));
+  card.append(head, noteMeta(note), noteBody(note, (index, checked) => toggleCheck(note.id, index, checked)));
 
   const actions = el('div', 'actions');
   const edit = el('button', 'btn btn-ghost btn-small', 'Редагувати');
@@ -242,7 +268,7 @@ function renderProfileNote(note) {
   const card = el('article', 'card note');
   const head = el('div', 'note-head');
   head.append(el('h3', 'note-title', note.title || 'Без назви'));
-  card.append(head, noteMeta(note), noteBody(note.body));
+  card.append(head, noteMeta(note), noteBody(note));
   return card;
 }
 
@@ -370,6 +396,7 @@ function renderProfile(user, notes) {
       ? 'У вас поки немає публічних нотаток.'
       : 'Тут поки немає публічних нотаток.'));
   }
+  updateClamps(list);
 }
 
 async function openProfile(email) {
@@ -577,6 +604,217 @@ function renderMyNotes() {
   if (state.myNotes && state.myNotes.length === 0) {
     list.append(el('p', 'empty muted', 'Тут поки порожньо. Створіть першу нотатку.'));
   }
+  updateClamps(list);
+}
+
+// ---------- Checklists in the list ----------
+
+// Ticking a checkbox saves the note right away. Saves of one note run one after another,
+// and quick clicks are folded into a single save with the latest text.
+const checkSaves = new Map(); // note id -> { running, pending }
+
+function toggleCheck(id, index, checked) {
+  const note = (state.myNotes || []).find((n) => n.id === id);
+  if (!note) return;
+  note.body = toggleTodo(note.body, index, checked);
+  const entry = checkSaves.get(id) || { running: false, pending: false };
+  entry.pending = true;
+  checkSaves.set(id, entry);
+  if (!entry.running) runCheckSaves(id, entry);
+}
+
+async function runCheckSaves(id, entry) {
+  entry.running = true;
+  try {
+    while (entry.pending) {
+      entry.pending = false;
+      const note = (state.myNotes || []).find((n) => n.id === id);
+      if (!note) break;
+      const saved = await saveNote({ id, title: note.title, body: note.body, visibility: note.visibility });
+      note.updated_at = saved.updated_at;
+    }
+  } catch (err) {
+    if (!handleSessionError(err)) {
+      setStatus($('my-status'), `Позначку не збережено. ${errorText(err)}`, 'error');
+      loadMyNotes();
+    }
+  } finally {
+    entry.running = false;
+    checkSaves.delete(id);
+  }
+}
+
+// ---------- Pinning ----------
+
+const PIN_PATH = 'M16 3l5 5-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z';
+
+function pinButton(note) {
+  const button = el('button', 'pin-btn');
+  button.type = 'button';
+  const label = note.pinned ? 'Відкріпити' : 'Закріпити зверху';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.setAttribute('aria-pressed', String(Boolean(note.pinned)));
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', PIN_PATH);
+  svg.append(path);
+  button.append(svg);
+  button.addEventListener('click', () => togglePin(note.id));
+  return button;
+}
+
+// Pinned notes go to the very top; an unpinned one goes to the top of the rest.
+function placeNote(notes, note) {
+  const others = notes.filter((n) => n.id !== note.id);
+  const at = note.pinned ? 0 : others.filter((n) => n.pinned).length;
+  others.splice(at, 0, note);
+  return others;
+}
+
+async function togglePin(id) {
+  const before = state.myNotes || [];
+  const note = before.find((n) => n.id === id);
+  if (!note) return;
+  const pinned = !note.pinned;
+  state.myNotes = placeNote(before, { ...note, pinned });
+  renderMyNotes();
+  setStatus($('my-status'), pinned ? 'Закріплюю…' : 'Відкріплюю…');
+  try {
+    await setNotePinned(id, pinned);
+    setStatus($('my-status'), pinned ? 'Нотатку закріплено зверху.' : 'Нотатку відкріплено.', 'ok');
+  } catch (err) {
+    if (handleSessionError(err)) return;
+    state.myNotes = before;
+    renderMyNotes();
+    setStatus($('my-status'), errorText(err), 'error');
+  }
+}
+
+// ---------- Reordering ----------
+
+// Drag a note by its handle (mouse or finger), or focus the handle and use ↑ / ↓.
+// Notes move only within their group: pinned among pinned, the rest among the rest.
+function dragHandle(note, card) {
+  const handle = el('button', 'drag-handle', '⋮⋮');
+  handle.type = 'button';
+  handle.title = 'Перетягніть, щоб змінити порядок (або ↑ / ↓)';
+  handle.setAttribute('aria-label', 'Змінити порядок: перетягніть або натисніть стрілку вгору чи вниз');
+  handle.addEventListener('pointerdown', (event) => startDrag(event, card, handle));
+  handle.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    event.preventDefault();
+    moveNote(note.id, event.key === 'ArrowUp' ? -1 : 1);
+  });
+  return handle;
+}
+
+function moveNote(id, delta) {
+  const notes = [...(state.myNotes || [])];
+  const from = notes.findIndex((n) => n.id === id);
+  const to = from + delta;
+  if (from === -1 || to < 0 || to >= notes.length || notes[to].pinned !== notes[from].pinned) return;
+  [notes[from], notes[to]] = [notes[to], notes[from]];
+  state.myNotes = notes;
+  renderMyNotes();
+  $('my-list').querySelector(`.note[data-id="${CSS.escape(id)}"] .drag-handle`)?.focus();
+  scheduleOrderSave();
+}
+
+let orderTimer = null;
+
+function scheduleOrderSave() {
+  clearTimeout(orderTimer);
+  orderTimer = setTimeout(saveOrder, 700);
+}
+
+async function saveOrder() {
+  const ids = (state.myNotes || []).map((n) => n.id);
+  if (!ids.length) return;
+  setStatus($('my-status'), 'Зберігаю порядок…');
+  try {
+    await reorderNotes(ids);
+    setStatus($('my-status'), 'Порядок збережено.', 'ok');
+  } catch (err) {
+    if (handleSessionError(err)) return;
+    setStatus($('my-status'), `Порядок не збережено. ${errorText(err)}`, 'error');
+    loadMyNotes();
+  }
+}
+
+function startDrag(event, card, handle) {
+  if (event.button !== 0 || state.busy) return;
+  event.preventDefault();
+  const list = $('my-list');
+  const pinned = card.classList.contains('pinned');
+  const startOrder = Array.from(list.querySelectorAll('.note')).map((n) => n.dataset.id);
+  let originY = event.clientY;
+  let lastY = event.clientY;
+  let scrollTimer = null;
+  // Listen on window: moving the card in the DOM drops pointer capture on the handle.
+  card.classList.add('dragging');
+  document.body.classList.add('is-dragging');
+
+  const peers = () => Array.from(list.querySelectorAll('.note'))
+    .filter((n) => n !== card && n.classList.contains('pinned') === pinned);
+
+  function update() {
+    // Swap with a neighbour once the pointer passes its middle.
+    for (const other of peers()) {
+      const box = other.getBoundingClientRect();
+      const middle = box.top + box.height / 2;
+      const isAbove = other.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING;
+      if ((isAbove && lastY < middle) || (!isAbove && lastY > middle)) {
+        const before = card.getBoundingClientRect().top;
+        if (isAbove) other.before(card); else other.after(card);
+        originY += card.getBoundingClientRect().top - before;
+      }
+    }
+    card.style.transform = `translateY(${lastY - originY}px)`;
+  }
+
+  // Scroll the page while the note is held near the top or bottom edge.
+  function autoScroll() {
+    const edge = 60;
+    let dy = 0;
+    if (lastY < edge) dy = -12;
+    else if (lastY > window.innerHeight - edge) dy = 12;
+    if (dy) {
+      window.scrollBy(0, dy);
+      originY -= dy;
+      update();
+    }
+    scrollTimer = requestAnimationFrame(autoScroll);
+  }
+  scrollTimer = requestAnimationFrame(autoScroll);
+
+  function onMove(e) {
+    if (e.pointerId !== event.pointerId) return;
+    lastY = e.clientY;
+    update();
+  }
+
+  function onEnd(e) {
+    if (e.pointerId !== event.pointerId) return;
+    cancelAnimationFrame(scrollTimer);
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onEnd);
+    window.removeEventListener('pointercancel', onEnd);
+    card.style.transform = '';
+    card.classList.remove('dragging');
+    document.body.classList.remove('is-dragging');
+    const order = Array.from(list.querySelectorAll('.note')).map((n) => n.dataset.id);
+    if (order.join() === startOrder.join()) return;
+    const byId = new Map((state.myNotes || []).map((n) => [n.id, n]));
+    state.myNotes = order.map((id) => byId.get(id)).filter(Boolean);
+    scheduleOrderSave();
+  }
+
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onEnd);
+  window.addEventListener('pointercancel', onEnd);
 }
 
 // ---------- Loading lists ----------
@@ -600,8 +838,17 @@ function visibilityValue() {
   return document.querySelector('input[name="visibility"]:checked')?.value || 'private';
 }
 
+let richEditor = null;
+
+function bodyEditor() {
+  if (!richEditor) {
+    richEditor = createRichEditor($('note-body'), { labelId: 'note-body-label', onInput: updateCounter });
+  }
+  return richEditor;
+}
+
 function updateCounter() {
-  const length = $('note-body').value.length;
+  const length = bodyEditor().getValue().length;
   $('note-body-count').textContent = length > BODY_MAX * 0.8 ? `${length} / ${BODY_MAX}` : '';
 }
 
@@ -609,7 +856,7 @@ function openEditor(note = null, statusText = '') {
   state.editingId = note?.id || null;
   $('editor-heading').textContent = state.editingId ? 'Редагування нотатки' : 'Нова нотатка';
   $('note-title').value = note?.title || '';
-  $('note-body').value = note?.body || '';
+  bodyEditor().setValue(note?.body || '');
   const visibility = note?.visibility === 'public' ? 'public' : 'private';
   document.querySelectorAll('input[name="visibility"]').forEach((input) => {
     input.checked = input.value === visibility;
@@ -633,7 +880,7 @@ function editorValues() {
   return {
     id: state.editingId,
     title: $('note-title').value,
-    body: $('note-body').value,
+    body: bodyEditor().getValue(),
     visibility: visibilityValue(),
   };
 }
@@ -652,6 +899,7 @@ function setEditorBusy(busy) {
   $('note-editor').querySelectorAll('input, textarea, button').forEach((node) => {
     node.disabled = busy;
   });
+  bodyEditor().setDisabled(busy);
 }
 
 async function submitEditor(event) {
@@ -670,8 +918,15 @@ async function submitEditor(event) {
   setStatus(status, 'Зберігаю…');
   try {
     const saved = await saveNote({ ...values, title, body });
-    const others = (state.myNotes || []).filter((n) => n.id !== saved.id);
-    state.myNotes = [saved, ...others];
+    // An edited note keeps its place; a new one goes to the top of the unpinned notes.
+    const notes = state.myNotes || [];
+    const index = notes.findIndex((n) => n.id === saved.id);
+    if (index === -1) {
+      state.myNotes = placeNote(notes, saved);
+    } else {
+      state.myNotes = [...notes];
+      state.myNotes[index] = saved;
+    }
     sessionStorage.removeItem(DRAFT_KEY);
     setEditorBusy(false);
     closeEditor();
@@ -757,7 +1012,6 @@ function bindEvents() {
   });
   $('btn-cancel-note').addEventListener('click', cancelEditor);
   $('note-editor').addEventListener('submit', submitEditor);
-  $('note-body').addEventListener('input', updateCounter);
   $('note-editor').addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') submitEditor(event);
   });
