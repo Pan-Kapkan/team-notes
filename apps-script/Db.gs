@@ -6,7 +6,8 @@
 var SCHEMA = {
   Users: ['email', 'name', 'role', 'active', 'created_at', 'position', 'bio', 'avatar'],
   Notes: ['id', 'author_email', 'title', 'body', 'visibility', 'created_at', 'updated_at', 'deleted',
-    'pinned', 'sort_order'],
+    'pinned', 'sort_order', 'folder_id'],
+  Folders: ['id', 'author_email', 'name', 'created_at', 'updated_at', 'deleted', 'sort_order'],
   Messages: ['id', 'from_email', 'to_email', 'body', 'created_at', 'read_at']
 };
 
@@ -27,6 +28,26 @@ function getSheet_(name) {
   var sheet = getSpreadsheet_().getSheetByName(name);
   if (!sheet) throw new Error('Sheet "' + name + '" not found. Run setupSheets().');
   return sheet;
+}
+
+/**
+ * Creates a sheet from SCHEMA if it does not exist yet (e.g. Folders on an older spreadsheet),
+ * so new features work without running setupSheets() again. Call inside withLock_.
+ */
+function ensureSheet_(name) {
+  var ss = getSpreadsheet_();
+  var sheet = ss.getSheetByName(name);
+  if (sheet) return sheet;
+  sheet = ss.insertSheet(name);
+  var headers = SCHEMA[name];
+  sheet.getRange(1, 1, 1, headers.length).setValues([headers]).setFontWeight('bold');
+  sheet.setFrozenRows(1);
+  return sheet;
+}
+
+/** Like readRows_, but a sheet that does not exist yet reads as empty. */
+function readRowsIfAny_(name) {
+  return getSpreadsheet_().getSheetByName(name) ? readRows_(name) : [];
 }
 
 /** Reads all data rows of a sheet as objects keyed by header. */

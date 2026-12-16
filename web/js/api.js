@@ -75,8 +75,8 @@ export function me() {
 
 // All notes of the current user (public + private), in their own order:
 // pinned first, then the order set by reorderNotes, new notes on top.
-// [{ id, title, body, visibility, pinned, created_at, updated_at }]
-// body is plain text with light markup (see rich.js), never HTML.
+// [{ id, title, body, visibility, pinned, folder_id, created_at, updated_at }]
+// folder_id: '' = not in a folder. body is plain text with light markup (see rich.js), never HTML.
 export function listMyNotes() {
   return call('listMyNotes');
 }
@@ -88,8 +88,31 @@ export function listPublicNotes() {
 }
 
 // Creates a note (no id) or updates an own note. Returns the saved note.
-export function saveNote({ id, title, body, visibility }) {
-  return call('saveNote', { id, title, body, visibility });
+// folder_id puts a NEW note into an own folder; an update keeps the folder (see moveNote).
+export function saveNote({ id, title, body, visibility, folder_id }) {
+  const payload = { id, title, body, visibility };
+  if (!id && folder_id) payload.folder_id = folder_id;
+  return call('saveNote', payload);
+}
+
+// Moves an own note into an own folder, or out of any folder (folderId ''). Returns the note.
+export function moveNote(id, folderId) {
+  return call('moveNote', { id, folder_id: folderId || '' });
+}
+
+// Own folders in their order: [{ id, name, created_at }].
+export function listFolders() {
+  return call('listFolders');
+}
+
+// Creates a folder (no id) or renames an own folder (name 1–50). Returns { id, name, created_at }.
+export function saveFolder({ id, name }) {
+  return call('saveFolder', id ? { id, name } : { name });
+}
+
+// Deletes an own folder. Its notes stay, just without a folder. Returns { id, moved }.
+export function deleteFolder(id) {
+  return call('deleteFolder', { id });
 }
 
 // Soft-deletes an own note.

@@ -23,6 +23,10 @@ function getActions_() {
     deleteNote: actionDeleteNote_,
     setNotePinned: actionSetNotePinned_,
     reorderNotes: actionReorderNotes_,
+    moveNote: actionMoveNote_,
+    listFolders: actionListFolders_,
+    saveFolder: actionSaveFolder_,
+    deleteFolder: actionDeleteFolder_,
     listTeam: actionListTeam_,
     getProfile: actionGetProfile_,
     updateProfile: actionUpdateProfile_

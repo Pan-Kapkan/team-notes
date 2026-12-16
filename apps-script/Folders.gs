@@ -1,0 +1,128 @@
+/**
+ * Folders: listFolders, saveFolder, deleteFolder (and moveNote in Notes.gs).
+ * A folder belongs to one author and only groups that author's own notes.
+ * Nobody else ever sees or changes it: every lookup checks author_email against the
+ * verified token, and someone else's folder answers NOT_FOUND like a missing one.
+ * Deleting a folder is soft and keeps its notes: they simply lose the folder.
+ */
+
+var FOLDER_NAME_MAX = 50;
+var FOLDERS_MAX = 100;
+
+/** Action `listFolders`: the author's folders in their order: [{id, name, created_at}]. */
+function actionListFolders_(user) {
+  return ownFolders_(user, readRowsIfAny_('Folders'))
+    .sort(function (a, b) {
+      var order = folderOrder_(a) - folderOrder_(b);
+      if (order) return order;
+      var ac = cellText_(a.created_at);
+      var bc = cellText_(b.created_at);
+      return ac < bc ? -1 : ac > bc ? 1 : 0;
+    })
+    .map(toFolder_);
+}
+
+/** Action `saveFolder`: creates a folder (no id) or renames the author's own folder. */
+function actionSaveFolder_(user, payload) {
+  var name = validateFolderName_(payload);
+  var id = payload.id === undefined || payload.id === null || payload.id === '' ? null : String(payload.id);
+
+  return withLock_(function () {
+    ensureSheet_('Folders');
+    var now = nowIso_();
+    if (!id) {
+      var own = ownFolders_(user, readRows_('Folders'));
+      if (own.length >= FOLDERS_MAX) {
+        throw apiError_('VALIDATION', 'Too many folders (max ' + FOLDERS_MAX + ')');
+      }
+      var created = {
+        id: newId_(),
+        author_email: user.email,
+        name: name,
+        created_at: now,
+        updated_at: now,
+        deleted: false,
+        sort_order: own.reduce(function (max, row) { return Math.max(max, folderOrder_(row)); }, 0) + 1
+      };
+      appendRow_('Folders', created);
+      return toFolder_(created);
+    }
+    var row = findOwnFolder_(user, id);
+    updateRow_('Folders', row._row, { name: name, updated_at: now });
+    row.name = name;
+    return toFolder_(row);
+  });
+}
+
+/** Action `deleteFolder`: soft-deletes the author's own folder; its notes stay, without a folder. */
+function actionDeleteFolder_(user, payload) {
+  var id = payload && typeof payload.id === 'string' ? payload.id : '';
+  if (!id) throw apiError_('VALIDATION', 'Missing folder id');
+  return withLock_(function () {
+    var row = findOwnFolder_(user, id);
+    updateRow_('Folders', row._row, { deleted: true, updated_at: nowIso_() });
+    var updates = ownNotes_(user, readRows_('Notes'))
+      .filter(function (note) { return cellText_(note.folder_id) === id; })
+      .map(function (note) { return { row: note._row, value: '' }; });
+    if (updates.length) {
+      ensureColumns_('Notes');
+      updateColumn_('Notes', 'folder_id', updates);
+    }
+    return { id: id, moved: updates.length };
+  });
+}
+
+/** The author's own non-deleted folders. */
+function ownFolders_(user, rows) {
+  return rows.filter(function (row) {
+    return normalizeEmail_(row.author_email) === user.email && !isTrue_(row.deleted);
+  });
+}
+
+/**
+ * Finds a non-deleted folder of this author, or throws NOT_FOUND (also for someone else's
+ * folder, so the API never reveals that it exists). Call inside withLock_.
+ */
+function findOwnFolder_(user, id) {
+  var rows = readRowsIfAny_('Folders');
+  for (var i = 0; i < rows.length; i++) {
+    if (cellText_(rows[i].id) === id) {
+      if (normalizeEmail_(rows[i].author_email) !== user.email || isTrue_(rows[i].deleted)) break;
+      return rows[i];
+    }
+  }
+  throw apiError_('NOT_FOUND', 'Folder not found');
+}
+
+/**
+ * Turns a folder id from the payload into a checked one: '' (no folder) or the id of the
+ * author's own folder. Anything else throws. Call inside withLock_.
+ */
+function checkedFolderId_(user, value) {
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value !== 'string') throw apiError_('VALIDATION', 'Invalid folder id');
+  return cellText_(findOwnFolder_(user, value).id);
+}
+
+function validateFolderName_(payload) {
+  if (!payload || typeof payload !== 'object') throw apiError_('VALIDATION', 'Missing payload');
+  var name = typeof payload.name === 'string' ? payload.name.trim().replace(/\s+/g, ' ') : '';
+  if (!name) throw apiError_('VALIDATION', 'Folder name is empty');
+  if (name.length > FOLDER_NAME_MAX) {
+    throw apiError_('VALIDATION', 'Folder name is longer than ' + FOLDER_NAME_MAX + ' characters');
+  }
+  return name;
+}
+
+function folderOrder_(row) {
+  var n = Number(cellText_(row.sort_order));
+  return isFinite(n) ? n : 0;
+}
+
+function toFolder_(row) {
+  return {
+    id: cellText_(row.id),
+    name: cellText_(row.name),
+    created_at: cellText_(row.created_at)
+  };
+}
