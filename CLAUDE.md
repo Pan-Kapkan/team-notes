@@ -85,9 +85,9 @@ apps-script/
 |---|---|---|
 | `me` | — | поточний користувач `{email, name, role}` |
 | `listUsers` | — | активні колеги `{email, name}` (для вибору адресата) |
-| `listMyNotes` | — | усі нотатки автора (public + private), без видалених |
-| `listPublicNotes` | — | публічні нотатки всіх, з іменем автора, нові зверху |
-| `saveNote` | `{id?, title, body, visibility}` | створити (без id) або оновити свою |
+| `listMyNotes` | — | усі нотатки автора (public + private), без видалених: `[{id, title, body, visibility, created_at, updated_at}]` |
+| `listPublicNotes` | — | публічні нотатки всіх, з іменем автора, нові зверху: `[{id, title, body, author_name, mine, created_at, updated_at}]` |
+| `saveNote` | `{id?, title, body, visibility}` | створити (без id) або оновити свою; повертає збережену нотатку. Чужа чи видалена → `NOT_FOUND` |
 | `deleteNote` | `{id}` | м'яко видалити свою |
 | `listInbox` | — | вхідні повідомлення |
 | `listSent` | — | надіслані |

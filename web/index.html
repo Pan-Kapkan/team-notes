@@ -42,9 +42,60 @@
       <button type="button" id="btn-retry" class="btn">Спробувати ще раз</button>
     </section>
 
-    <section id="screen-home" class="card screen" hidden>
-      <h2 id="welcome-title"></h2>
-      <p>Ви в команді<span id="welcome-role"></span>. Нотатки, стрічка та повідомлення з’являться на наступних етапах.</p>
+    <section id="screen-home" class="screen" hidden>
+      <p id="welcome-title" class="welcome"></p>
+
+      <nav class="tabs" aria-label="Розділи">
+        <button type="button" class="tab" data-tab="my" aria-controls="tab-my">Мої нотатки</button>
+        <button type="button" class="tab" data-tab="feed" aria-controls="tab-feed">Стрічка команди</button>
+      </nav>
+
+      <div id="tab-my" class="tab-panel">
+        <div class="toolbar">
+          <button type="button" id="btn-new-note" class="btn">+ Нова нотатка</button>
+          <button type="button" id="btn-reload-my" class="btn btn-ghost">Оновити</button>
+        </div>
+
+        <form id="note-editor" class="card editor" hidden novalidate>
+          <h2 id="editor-heading">Нова нотатка</h2>
+          <label class="field">
+            <span>Заголовок</span>
+            <input id="note-title" type="text" maxlength="200" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Текст</span>
+            <textarea id="note-body" rows="8" maxlength="10000"></textarea>
+            <span id="note-body-count" class="counter muted"></span>
+          </label>
+          <fieldset class="field visibility">
+            <legend>Хто бачить</legend>
+            <label class="choice">
+              <input type="radio" name="visibility" value="private" checked>
+              <span><strong>Прихована</strong> <span class="muted">— лише ви</span></span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="visibility" value="public">
+              <span><strong>Публічна</strong> <span class="muted">— уся команда, у стрічці</span></span>
+            </label>
+          </fieldset>
+          <p id="editor-status" class="status" role="status" aria-live="polite"></p>
+          <div class="actions">
+            <button type="submit" id="btn-save-note" class="btn">Зберегти</button>
+            <button type="button" id="btn-cancel-note" class="btn btn-ghost">Скасувати</button>
+          </div>
+        </form>
+
+        <p id="my-status" class="status" role="status" aria-live="polite"></p>
+        <div id="my-list" class="note-list"></div>
+      </div>
+
+      <div id="tab-feed" class="tab-panel" hidden>
+        <div class="toolbar">
+          <button type="button" id="btn-reload-feed" class="btn btn-ghost">Оновити</button>
+        </div>
+        <p id="feed-status" class="status" role="status" aria-live="polite"></p>
+        <div id="feed-list" class="note-list"></div>
+      </div>
     </section>
   </main>
 

@@ -71,3 +71,25 @@ export async function health() {
 export function me() {
   return call('me');
 }
+
+// All notes of the current user (public + private), newest change first.
+// [{ id, title, body, visibility, created_at, updated_at }]
+export function listMyNotes() {
+  return call('listMyNotes');
+}
+
+// Public notes of the whole team, newest first.
+// [{ id, title, body, author_name, mine, created_at, updated_at }]
+export function listPublicNotes() {
+  return call('listPublicNotes');
+}
+
+// Creates a note (no id) or updates an own note. Returns the saved note.
+export function saveNote({ id, title, body, visibility }) {
+  return call('saveNote', { id, title, body, visibility });
+}
+
+// Soft-deletes an own note.
+export function deleteNote(id) {
+  return call('deleteNote', { id });
+}
