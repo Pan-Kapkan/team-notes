@@ -276,7 +276,7 @@ a.btn { display: inline-block; text-decoration: none; }
 
 .avatar-large { width: 4.5rem; height: 4.5rem; font-size: 1.5rem; }
 
-.profile { display: flex; align-items: center; gap: 1.25rem; margin-bottom: 1.5rem; }
+.profile { display: flex; align-items: flex-start; gap: 1.25rem; margin-bottom: 1.5rem; }
 .profile-text { min-width: 0; }
 .profile-name { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
 .profile-facts { margin: 0; padding: 0; list-style: none; }
@@ -292,3 +292,22 @@ a.btn { display: inline-block; text-decoration: none; }
 @media (max-width: 480px) {
   .profile { flex-direction: column; align-items: flex-start; gap: 0.75rem; }
 }
+
+/* Profile edit dialog */
+.dialog {
+  width: min(520px, calc(100vw - 1.5rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.25);
+}
+.dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
+.dialog h2 { margin-top: 0; font-size: 1.15rem; }
+.readonly-facts p { margin: 0; overflow-wrap: anywhere; }
+.profile-position { margin: 0 0 0.35rem; font-weight: 500; }
+.profile-bio { margin: 0.6rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.profile-actions { margin-top: 0.75rem; }
+@media (max-width: 480px) { .dialog { padding: 1rem; } }

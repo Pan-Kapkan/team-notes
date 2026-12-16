@@ -121,6 +121,36 @@
     </section>
   </main>
 
+  <dialog id="profile-dialog" class="dialog" aria-labelledby="profile-dialog-heading">
+    <form id="profile-form" class="dialog-form" novalidate>
+      <h2 id="profile-dialog-heading">Редагування профілю</h2>
+      <label class="field">
+        <span>Ім'я</span>
+        <input id="profile-name" type="text" maxlength="100" autocomplete="name" required>
+      </label>
+      <label class="field">
+        <span>Посада</span>
+        <input id="profile-position" type="text" maxlength="100" autocomplete="organization-title"
+          placeholder="Наприклад, менеджер проєктів">
+      </label>
+      <label class="field">
+        <span>Про себе</span>
+        <textarea id="profile-bio" rows="5" maxlength="1000"
+          placeholder="Чим займаєтесь, з якими питаннями до вас звертатись"></textarea>
+        <span id="profile-bio-count" class="counter muted"></span>
+      </label>
+      <div class="field readonly-facts">
+        <span>Email і роль</span>
+        <p class="muted"><span id="profile-readonly"></span><br>Їх змінює адміністратор у таблиці команди.</p>
+      </div>
+      <p id="profile-form-status" class="status" role="status" aria-live="polite"></p>
+      <div class="actions">
+        <button type="submit" id="btn-save-profile" class="btn">Зберегти</button>
+        <button type="button" id="btn-cancel-profile" class="btn btn-ghost">Скасувати</button>
+      </div>
+    </form>
+  </dialog>
+
   <footer class="footer">
     <a href="privacy.html">Політика конфіденційності</a>
   </footer>
