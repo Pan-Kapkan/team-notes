@@ -12,8 +12,13 @@ var SERVICE_NAME = 'team-notes';
  * Action table: name -> handler(user, payload).
  * Handlers are added stage by stage (Stage 1: me; Stage 2: notes; Stage 3: messages).
  * Every handler receives an already verified, active user (see Auth.gs).
+ * Built inside a function so handlers from other files are defined by the time it runs.
  */
-var ACTIONS = {};
+function getActions_() {
+  return {
+    me: actionMe_
+  };
+}
 
 function doGet() {
   return jsonResponse_({ ok: true, service: SERVICE_NAME });
@@ -22,8 +27,9 @@ function doGet() {
 function doPost(e) {
   try {
     var request = parseRequest_(e);
-    var handler = Object.prototype.hasOwnProperty.call(ACTIONS, request.action)
-      ? ACTIONS[request.action]
+    var actions = getActions_();
+    var handler = Object.prototype.hasOwnProperty.call(actions, request.action)
+      ? actions[request.action]
       : null;
     if (!handler) {
       throw apiError_('VALIDATION', 'Unknown action: ' + request.action);
