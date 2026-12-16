@@ -70,6 +70,7 @@ body {
 .status[data-kind="ok"] { color: var(--ok); }
 .status[data-kind="warn"] { color: var(--warn); }
 .status[data-kind="error"] { color: var(--error); }
+.status:empty { display: none; }
 
 .footer {
   padding: 1rem;
@@ -86,3 +87,20 @@ body {
   .card { padding: 1rem; }
   .container { padding: 1rem 0.75rem; }
 }
+
+/* Stage 1: sign-in */
+.topbar { justify-content: space-between; gap: 1rem; }
+
+.user-box { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-box[hidden], .screen[hidden] { display: none; }
+
+.btn-ghost {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--border);
+}
+
+.signin-button { min-height: 44px; margin: 1rem 0; }
+
+.loading { color: var(--muted); margin: 0; }

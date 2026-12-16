@@ -1,6 +1,7 @@
 // The ONLY place the site talks to the backend.
 // One function per API action. Nothing outside this file knows about Apps Script.
 import { CONFIG, isApiConfigured } from './config.js';
+import { getIdToken, refreshIdToken } from './auth.js';
 
 export class ApiError extends Error {
   constructor(code, message) {
@@ -9,8 +10,29 @@ export class ApiError extends Error {
   }
 }
 
+// Sends an action with the current ID token. If the token is missing or the server
+// says UNAUTHENTICATED, quietly gets a fresh token once and retries.
+async function call(action, payload = {}) {
+  let token = getIdToken();
+  if (!token) token = await freshTokenOrFail();
+  try {
+    return await send(action, payload, token);
+  } catch (err) {
+    if (err.code !== 'UNAUTHENTICATED') throw err;
+    return send(action, payload, await freshTokenOrFail());
+  }
+}
+
+async function freshTokenOrFail() {
+  try {
+    return await refreshIdToken();
+  } catch (err) {
+    throw new ApiError('UNAUTHENTICATED', 'Sign-in required');
+  }
+}
+
 // Body is JSON sent as text/plain to avoid a CORS preflight (Apps Script has no OPTIONS).
-async function call(action, payload = {}, idToken = null) {
+async function send(action, payload, idToken) {
   if (!isApiConfigured()) {
     throw new ApiError('INTERNAL', 'API_URL is not configured');
   }
@@ -44,3 +66,8 @@ export async function health() {
 
 // Actions are added stage by stage (see the API table in CLAUDE.md).
 // Stage 1: me. Stage 2: notes. Stage 3: messages.
+
+// Current user: { email, name, role }.
+export function me() {
+  return call('me');
+}
