@@ -15,7 +15,7 @@ const TOOLBAR = [
   { cmd: 'italic', label: 'К', title: 'Курсив (Ctrl+I)', cls: 'tb-italic' },
   { cmd: 'underline', label: 'П', title: 'Підкреслений (Ctrl+U)', cls: 'tb-underline' },
   { cmd: 'strikeThrough', label: 'З', title: 'Закреслений', cls: 'tb-strike' },
-  { cmd: 'link', label: '🔗', title: 'Посилання' },
+  { cmd: 'link', label: '🔗', title: 'Посилання (Ctrl+K)' },
   null,
   { block: 'h1', label: 'H1', title: 'Заголовок (# пробіл)' },
   { block: 'h2', label: 'H2', title: 'Підзаголовок (## пробіл)' },
@@ -499,42 +499,52 @@ export function createRichEditor(host, { labelId, onInput } = {}) {
     });
   }
 
+  // Ctrl+K or the toolbar button: a dialog with the link's text and address.
+  // Over an existing link it edits that link (or removes it); over selected text it wraps
+  // the text; with nothing selected it inserts a new link at the caret.
   function editLink() {
     const range = selectionRange();
     if (!range) return;
-    const startEl = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
-    const existing = startEl.closest('a');
-    if (existing && root.contains(existing)) {
-      step(() => existing.replaceWith(...existing.childNodes));
-      return;
-    }
+    const startEl = range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? range.startContainer : range.startContainer.parentElement;
+    const found = startEl.closest('a');
+    const existing = found && root.contains(found) ? found : null;
     const saved = range.cloneRange();
-    const input = window.prompt('Адреса посилання (https://…)', 'https://');
-    if (!input) return;
-    const href = safeHref(/^[a-z]+:/i.test(input.trim()) ? input : `https://${input.trim()}`);
-    if (!href) {
-      window.alert('Підходять лише адреси, що починаються з http://, https:// або mailto:');
-      return;
-    }
-    root.focus();
-    const sel = window.getSelection();
-    sel.removeAllRanges();
-    sel.addRange(saved);
-    step(() => {
-      const a = document.createElement('a');
-      a.setAttribute('href', href);
-      if (saved.collapsed) {
-        a.textContent = href;
-      } else {
-        a.append(saved.extractContents());
-        a.querySelectorAll('a').forEach((inner) => inner.replaceWith(...inner.childNodes));
-      }
-      saved.insertNode(a);
-      const r = document.createRange();
-      r.setStartAfter(a);
-      r.collapse(true);
+    const text = existing ? existing.textContent : saved.toString();
+    const href = existing ? existing.getAttribute('href') || '' : '';
+
+    openLinkDialog({ text, href, canRemove: Boolean(existing) }, (result) => {
+      root.focus();
+      const sel = window.getSelection();
       sel.removeAllRanges();
-      sel.addRange(r);
+      sel.addRange(saved);
+      step(() => {
+        let a = existing;
+        if (result.remove) {
+          if (a) a.replaceWith(...a.childNodes);
+          return;
+        }
+        if (a) {
+          a.setAttribute('href', result.href);
+          if (result.text !== text) a.textContent = result.text || result.href;
+        } else {
+          a = document.createElement('a');
+          a.setAttribute('href', result.href);
+          if (saved.collapsed || result.text !== text) {
+            if (!saved.collapsed) saved.deleteContents();
+            a.textContent = result.text || result.href;
+          } else {
+            a.append(saved.extractContents());
+            a.querySelectorAll('a').forEach((inner) => inner.replaceWith(...inner.childNodes));
+          }
+          saved.insertNode(a);
+        }
+        const r = document.createRange();
+        r.setStartAfter(a);
+        r.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(r);
+      });
     });
   }
 
@@ -664,13 +674,14 @@ export function createRichEditor(host, { labelId, onInput } = {}) {
 
   root.addEventListener('keydown', (event) => {
     const mod = event.ctrlKey || event.metaKey;
-    if (mod && !event.altKey && event.key.toLowerCase() === 'z') {
+    // event.code, not event.key: shortcuts must work in the Ukrainian layout too (К = K).
+    if (mod && !event.altKey && event.code === 'KeyZ') {
       event.preventDefault();
       if (event.shiftKey) redo(); else undo();
-    } else if (mod && event.key.toLowerCase() === 'y') {
+    } else if (mod && event.code === 'KeyY') {
       event.preventDefault();
       redo();
-    } else if (mod && event.key.toLowerCase() === 'k') {
+    } else if (mod && !event.altKey && event.code === 'KeyK') {
       event.preventDefault();
       editLink();
     } else if (event.key === 'Tab' && !mod && !event.altKey) {
@@ -753,4 +764,106 @@ export function createRichEditor(host, { labelId, onInput } = {}) {
       buttons.forEach((b) => { b.disabled = disabled; });
     },
   };
+}
+
+// ---------- Link dialog ----------
+
+let linkDialog = null;
+
+// One shared <dialog> for all editors, built with DOM methods only.
+function buildLinkDialog() {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'dialog dialog-small link-dialog';
+  dialog.setAttribute('aria-labelledby', 'link-dialog-heading');
+  const form = document.createElement('form');
+  form.className = 'dialog-form';
+  form.noValidate = true;
+
+  const heading = document.createElement('h2');
+  heading.id = 'link-dialog-heading';
+  heading.textContent = 'Посилання';
+
+  const field = (labelText, input) => {
+    const label = document.createElement('label');
+    label.className = 'field';
+    const span = document.createElement('span');
+    span.textContent = labelText;
+    label.append(span, input);
+    return label;
+  };
+  const textInput = document.createElement('input');
+  textInput.type = 'text';
+  textInput.maxLength = 500;
+  textInput.autocomplete = 'off';
+  textInput.placeholder = 'Що буде видно в нотатці';
+  const urlInput = document.createElement('input');
+  urlInput.type = 'url';
+  urlInput.autocomplete = 'off';
+  urlInput.placeholder = 'https://…';
+  urlInput.spellcheck = false;
+
+  const status = document.createElement('p');
+  status.className = 'status';
+  status.setAttribute('role', 'status');
+
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const button = (text, cls, type = 'button') => {
+    const b = document.createElement('button');
+    b.type = type;
+    b.className = cls;
+    b.textContent = text;
+    return b;
+  };
+  const save = button('Зберегти', 'btn', 'submit');
+  const cancel = button('Скасувати', 'btn btn-ghost');
+  const remove = button('Прибрати посилання', 'btn btn-danger push-right');
+  actions.append(save, cancel, remove);
+  form.append(heading, field('Текст', textInput), field('Адреса', urlInput), status, actions);
+  dialog.append(form);
+  document.body.append(dialog);
+
+  let onDone = null;
+  const finish = (result) => {
+    const done = onDone;
+    onDone = null;
+    dialog.close();
+    if (done && result) done(result);
+  };
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const raw = urlInput.value.trim();
+    const href = raw ? safeHref(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`) : '';
+    if (!href) {
+      status.textContent = raw
+        ? 'Підходять лише адреси http://, https:// або mailto:'
+        : 'Вставте адресу посилання.';
+      status.dataset.kind = 'error';
+      urlInput.focus();
+      return;
+    }
+    finish({ href, text: textInput.value.replace(/\s+/g, ' ').trim() });
+  });
+  cancel.addEventListener('click', () => finish(null));
+  remove.addEventListener('click', () => finish({ remove: true }));
+  dialog.addEventListener('close', () => { onDone = null; });
+
+  return {
+    open({ text, href, canRemove }, done) {
+      onDone = done;
+      textInput.value = text.replace(/\s+/g, ' ').trim();
+      urlInput.value = href;
+      remove.hidden = !canRemove;
+      status.textContent = '';
+      status.dataset.kind = '';
+      dialog.showModal();
+      // Text already chosen: the address is what is left to fill in.
+      (textInput.value ? urlInput : textInput).focus();
+    },
+  };
+}
+
+function openLinkDialog(values, done) {
+  if (!linkDialog) linkDialog = buildLinkDialog();
+  linkDialog.open(values, done);
 }
