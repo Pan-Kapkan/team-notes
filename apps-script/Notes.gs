@@ -1,22 +1,27 @@
 /**
- * Notes: listMyNotes, listPublicNotes, saveNote, deleteNote.
+ * Notes: listMyNotes, listPublicNotes, saveNote, deleteNote, setNotePinned, reorderNotes.
  * Private notes are never returned to anyone but the author: all filtering is here,
  * on the server. Only the author can edit or delete a note. The author is always
  * the email from the verified token, never a value from the payload.
+ *
+ * `body` is plain text with a small Markdown-like markup (headings, lists, checklists,
+ * **bold** etc.). It is stored and returned as text only: the server never produces HTML,
+ * and the site renders it with DOM methods (textContent), so markup cannot inject code.
+ *
+ * Order of the author's own list: pinned notes first, then by `sort_order` (bigger = higher),
+ * then by the latest change. A new note gets the biggest sort_order, so it lands on top.
  */
 
 var NOTE_TITLE_MAX = 200;
 var NOTE_BODY_MAX = 10000;
 var NOTE_VISIBILITY = ['public', 'private'];
+var REORDER_MAX = 2000;
 
-/** Action `listMyNotes`: all of the author's notes (public + private), newest change first. */
+/** Action `listMyNotes`: all of the author's notes (public + private), in the author's order. */
 function actionListMyNotes_(user) {
-  return readRows_('Notes')
-    .filter(function (row) {
-      return normalizeEmail_(row.author_email) === user.email && !isTrue_(row.deleted);
-    })
-    .map(toMyNote_)
-    .sort(byDateDesc_('updated_at'));
+  return ownNotes_(user, readRows_('Notes'))
+    .sort(byMyOrder_)
+    .map(toMyNote_);
 }
 
 /** Action `listPublicNotes`: public notes of everyone, with the author's name, newest first. */
@@ -52,6 +57,7 @@ function actionSaveNote_(user, payload) {
   return withLock_(function () {
     var now = nowIso_();
     if (!id) {
+      ensureColumns_('Notes');
       var created = {
         id: newId_(),
         author_email: user.email,
@@ -60,7 +66,9 @@ function actionSaveNote_(user, payload) {
         visibility: note.visibility,
         created_at: now,
         updated_at: now,
-        deleted: false
+        deleted: false,
+        pinned: false,
+        sort_order: maxSortOrder_(user) + 1
       };
       appendRow_('Notes', created);
       return toMyNote_(created);
@@ -90,6 +98,85 @@ function actionDeleteNote_(user, payload) {
     updateRow_('Notes', row._row, { deleted: true, updated_at: nowIso_() });
     return { id: id };
   });
+}
+
+/**
+ * Action `setNotePinned`: pins the author's own note to the top of their list, or unpins it.
+ * Either way the note moves to the top of its group (pinned / not pinned).
+ */
+function actionSetNotePinned_(user, payload) {
+  var id = payload && typeof payload.id === 'string' ? payload.id : '';
+  if (!id) throw apiError_('VALIDATION', 'Missing note id');
+  if (typeof payload.pinned !== 'boolean') throw apiError_('VALIDATION', 'pinned must be true or false');
+  return withLock_(function () {
+    ensureColumns_('Notes');
+    var row = findOwnNote_(user, id);
+    var order = maxSortOrder_(user) + 1;
+    // updated_at is left alone: pinning does not change the note itself.
+    updateRow_('Notes', row._row, { pinned: payload.pinned, sort_order: order });
+    row.pinned = payload.pinned;
+    row.sort_order = order;
+    return toMyNote_(row);
+  });
+}
+
+/**
+ * Action `reorderNotes`: saves the order of the author's own notes. `ids` lists the notes
+ * top first. Every id must be the author's own non-deleted note; notes not listed keep theirs.
+ */
+function actionReorderNotes_(user, payload) {
+  var ids = payload && payload.ids;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > REORDER_MAX) {
+    throw apiError_('VALIDATION', 'ids must be a non-empty list');
+  }
+  var seen = {};
+  ids.forEach(function (id) {
+    if (typeof id !== 'string' || !id || seen[id]) throw apiError_('VALIDATION', 'Invalid note id');
+    seen[id] = true;
+  });
+
+  return withLock_(function () {
+    ensureColumns_('Notes');
+    var byId = {};
+    ownNotes_(user, readRows_('Notes')).forEach(function (row) { byId[cellText_(row.id)] = row; });
+    var updates = ids.map(function (id, index) {
+      var row = byId[id];
+      if (!row) throw apiError_('NOT_FOUND', 'Note not found');
+      return { row: row._row, value: ids.length - index };
+    });
+    updateColumn_('Notes', 'sort_order', updates);
+    return { count: updates.length };
+  });
+}
+
+/** The author's own non-deleted rows. */
+function ownNotes_(user, rows) {
+  return rows.filter(function (row) {
+    return normalizeEmail_(row.author_email) === user.email && !isTrue_(row.deleted);
+  });
+}
+
+function sortOrderOf_(row) {
+  var n = Number(cellText_(row.sort_order));
+  return isFinite(n) ? n : 0;
+}
+
+/** Biggest sort_order among the author's notes (0 when none). Call inside withLock_. */
+function maxSortOrder_(user) {
+  return ownNotes_(user, readRows_('Notes')).reduce(function (max, row) {
+    return Math.max(max, sortOrderOf_(row));
+  }, 0);
+}
+
+/** Pinned first, then bigger sort_order, then the latest change. */
+function byMyOrder_(a, b) {
+  var pinned = (isTrue_(b.pinned) ? 1 : 0) - (isTrue_(a.pinned) ? 1 : 0);
+  if (pinned) return pinned;
+  var order = sortOrderOf_(b) - sortOrderOf_(a);
+  if (order) return order;
+  var au = cellText_(a.updated_at);
+  var bu = cellText_(b.updated_at);
+  return au < bu ? 1 : au > bu ? -1 : 0;
 }
 
 /**
@@ -134,6 +221,7 @@ function toMyNote_(row) {
     title: cellText_(row.title),
     body: cellText_(row.body),
     visibility: cellText_(row.visibility) === 'public' ? 'public' : 'private',
+    pinned: isTrue_(row.pinned),
     created_at: cellText_(row.created_at),
     updated_at: cellText_(row.updated_at)
   };
