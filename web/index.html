@@ -4,16 +4,38 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Team Notes</title>
+  <link rel="icon" type="image/png" href="img/logo.png">
+  <link rel="preload" href="fonts/montserrat-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/styles.css">
+  <script>
+    // Theme before the first paint, so a dark page does not flash white. Light by default.
+    try {
+      document.documentElement.dataset.theme = localStorage.getItem('tn_theme') === 'dark' ? 'dark' : 'light';
+    } catch (err) {
+      document.documentElement.dataset.theme = 'light';
+    }
+  </script>
   <script src="https://accounts.google.com/gsi/client" async></script>
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <h1 class="logo">Team Notes</h1>
-    <div id="user-box" class="user-box" hidden>
-      <button type="button" id="user-name" class="user-chip" title="Мій профіль"></button>
-      <button type="button" id="btn-signout" class="btn btn-ghost">Вийти</button>
+  <header id="topbar" class="topbar">
+    <div class="topbar-left">
+      <h1 class="logo">
+        <img class="logo-icon" src="img/logo.png" alt="" width="36" height="38">
+        <span class="logo-text">Team Notes</span>
+      </h1>
+      <nav id="main-tabs" class="tabs" aria-label="Розділи" hidden>
+        <button type="button" class="tab" data-tab="my" aria-controls="tab-my">Мої нотатки</button>
+        <button type="button" class="tab" data-tab="team" aria-controls="tab-team">Команда</button>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <button type="button" id="btn-theme" class="icon-btn theme-btn"></button>
+      <div id="user-box" class="user-box" hidden>
+        <button type="button" id="user-name" class="user-chip" title="Мій профіль"></button>
+        <button type="button" id="btn-signout" class="btn btn-ghost">Вийти</button>
+      </div>
     </div>
   </header>
 
@@ -45,15 +67,17 @@
     <section id="screen-home" class="screen" hidden>
       <p id="welcome-title" class="welcome"></p>
 
-      <nav class="tabs" aria-label="Розділи">
-        <button type="button" class="tab" data-tab="my" aria-controls="tab-my">Мої нотатки</button>
-        <button type="button" class="tab" data-tab="team" aria-controls="tab-team">Команда</button>
-      </nav>
-
       <div id="tab-my" class="tab-panel">
-        <div class="toolbar">
-          <button type="button" id="btn-new-note" class="btn">+ Нова нотатка</button>
-          <button type="button" id="btn-reload-my" class="btn btn-ghost">Оновити</button>
+        <div id="my-bar" class="sticky-bar">
+          <div class="folders-row">
+            <nav id="folder-tabs" class="tabs folder-tabs" aria-label="Папки"></nav>
+            <button type="button" id="btn-new-folder" class="tab tab-add" title="Створити папку">+ Папка</button>
+          </div>
+          <div class="toolbar">
+            <button type="button" id="btn-new-note" class="btn">+ Нова нотатка</button>
+            <button type="button" id="btn-reload-my" class="btn btn-ghost">Оновити</button>
+            <span class="toolbar-hint muted">Перетягніть нотатку за ⋮⋮ на папку, щоб перемістити її.</span>
+          </div>
         </div>
 
         <form id="note-editor" class="card editor" hidden novalidate>
@@ -65,9 +89,13 @@
           <div class="field">
             <span id="note-body-label">Текст</span>
             <div id="note-body" class="rich-host"></div>
-            <span class="editor-hint muted">Підказка: на початку рядка наберіть «# », «## », «- », «1. » або «[] » і пробіл.</span>
+            <span class="editor-hint muted">Підказка: на початку рядка наберіть «# », «## », «- », «1. » або «[] » і пробіл. Посилання: виділіть текст і натисніть Ctrl+K.</span>
             <span id="note-body-count" class="counter muted"></span>
           </div>
+          <label class="field">
+            <span>Папка</span>
+            <select id="note-folder"></select>
+          </label>
           <fieldset class="field visibility">
             <legend>Хто бачить</legend>
             <label class="choice">
@@ -151,6 +179,22 @@
       <div class="actions">
         <button type="submit" id="btn-save-profile" class="btn">Зберегти</button>
         <button type="button" id="btn-cancel-profile" class="btn btn-ghost">Скасувати</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="folder-dialog" class="dialog dialog-small" aria-labelledby="folder-dialog-heading">
+    <form id="folder-form" class="dialog-form" novalidate>
+      <h2 id="folder-dialog-heading">Нова папка</h2>
+      <label class="field">
+        <span>Назва</span>
+        <input id="folder-name" type="text" maxlength="50" autocomplete="off" required>
+      </label>
+      <p id="folder-form-status" class="status" role="status" aria-live="polite"></p>
+      <div class="actions">
+        <button type="submit" id="btn-save-folder" class="btn">Зберегти</button>
+        <button type="button" id="btn-cancel-folder" class="btn btn-ghost">Скасувати</button>
+        <button type="button" id="btn-delete-folder" class="btn btn-danger push-right" hidden>Видалити папку</button>
       </div>
     </form>
   </dialog>

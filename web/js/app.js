@@ -1,6 +1,7 @@
 // UI: sections, rendering, events. User text is inserted via textContent only.
 import {
-  me, listMyNotes, saveNote, deleteNote, setNotePinned, reorderNotes, listTeam, getProfile, updateProfile,
+  me, listMyNotes, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote,
+  listFolders, saveFolder, deleteFolder, listTeam, getProfile, updateProfile,
   ApiError,
 } from './api.js';
 import { renderRich, toggleTodo } from './rich.js';
@@ -13,11 +14,15 @@ const SCREENS = ['loading', 'signin', 'forbidden', 'error', 'home'];
 const TABS = ['my', 'team'];
 const BODY_MAX = 10000;
 const DRAFT_KEY = 'tn_note_draft'; // unsaved note kept across a forced re-sign-in
+const THEME_KEY = 'tn_theme'; // 'light' (default) or 'dark'
+const FOLDER_KEY = 'tn_folder'; // the folder open in «Мої нотатки» ('' = all notes)
 
 const state = {
   user: null,
   tab: 'my',
   myNotes: null, // null = not loaded yet
+  folders: null, // own folders [{ id, name }], null = not loaded yet
+  folderId: storedFolderId(), // '' = all notes, else the open folder
   team: null,
   profileEmail: null, // set when a profile is open in the Team tab
   profile: null, // { user, notes } of the open profile
@@ -26,10 +31,73 @@ const state = {
   busy: false,
 };
 
+function storedFolderId() {
+  try {
+    return localStorage.getItem(FOLDER_KEY) || '';
+  } catch (err) {
+    return '';
+  }
+}
+
 // ---------- Screens ----------
 
 function showScreen(name) {
   SCREENS.forEach((s) => { $(`screen-${s}`).hidden = s !== name; });
+  $('main-tabs').hidden = name !== 'home';
+  requestAnimationFrame(updateStickyHeights);
+}
+
+// ---------- Theme ----------
+
+const SUN_PATH = 'M12 4V2M12 22v-2M4 12H2M22 12h-2M5.6 5.6 4.2 4.2M19.8 19.8l-1.4-1.4M5.6 18.4l-1.4 1.4M19.8 4.2l-1.4 1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z';
+const MOON_PATH = 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z';
+
+function currentTheme() {
+  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+}
+
+// The button shows what a click switches to: a moon in the light theme, a sun in the dark one.
+function renderThemeButton() {
+  const dark = currentTheme() === 'dark';
+  const label = dark ? 'Увімкнути денний режим' : 'Увімкнути нічний режим';
+  const button = $('btn-theme');
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', dark ? SUN_PATH : MOON_PATH);
+  svg.append(path);
+  button.replaceChildren(svg);
+}
+
+function toggleTheme() {
+  const next = currentTheme() === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try {
+    localStorage.setItem(THEME_KEY, next);
+  } catch (err) {
+    // Private mode: the theme still changes, just is not remembered.
+  }
+  renderThemeButton();
+}
+
+// ---------- Sticky bars ----------
+
+// The top bar and the folders bar stick to the top; their heights feed CSS (--topbar-h, --mybar-h)
+// so the bar below and the editor toolbar stick right under them.
+function updateStickyHeights() {
+  const root = document.documentElement.style;
+  root.setProperty('--topbar-h', `${$('topbar').offsetHeight}px`);
+  const bar = $('my-bar');
+  root.setProperty('--mybar-h', `${bar.offsetParent ? bar.offsetHeight : 0}px`);
+}
+
+function stickyBottom() {
+  const bar = $('my-bar');
+  const own = bar.offsetParent ? bar.getBoundingClientRect().bottom : 0;
+  return Math.max($('topbar').getBoundingClientRect().bottom, own);
 }
 
 function setUserBox(user) {
@@ -65,6 +133,7 @@ function showForbidden() {
 function showHome(user) {
   state.user = user;
   state.myNotes = null;
+  state.folders = null;
   state.team = null;
   setUserBox(user);
   $('welcome-title').textContent = `Привіт, ${user.name}!`;
@@ -161,12 +230,13 @@ function openRoute(route) {
 function selectTab(name, email = null) {
   state.tab = name;
   state.profileEmail = name === 'team' ? email : null;
-  document.querySelectorAll('.tab').forEach((btn) => {
+  document.querySelectorAll('#main-tabs .tab').forEach((btn) => {
     const active = btn.dataset.tab === name;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-current', active ? 'page' : 'false');
   });
   TABS.forEach((t) => { $(`tab-${t}`).hidden = t !== name; });
+  requestAnimationFrame(updateStickyHeights);
   const hash = routeHash(name, state.profileEmail);
   if (location.hash !== hash) history.replaceState(null, '', hash);
   if (name === 'my') loadMyNotes();
@@ -242,14 +312,18 @@ function noteMeta(note, prefix) {
 }
 
 function renderMyNote(note) {
-  const card = el('article', `card note${note.pinned ? ' pinned' : ''}`);
+  const card = el('article', `card note note-mine${note.pinned ? ' pinned' : ''}`);
   card.dataset.id = note.id;
+  card.append(dragHandle(note, card));
   const head = el('div', 'note-head');
-  head.append(dragHandle(note, card), el('h3', 'note-title', note.title || 'Без назви'));
+  head.append(el('h3', 'note-title', note.title || 'Без назви'));
   const isPublic = note.visibility === 'public';
   head.append(el('span', `badge ${isPublic ? 'badge-public' : 'badge-private'}`,
     isPublic ? 'Публічна' : 'Прихована'), pinButton(note));
-  card.append(head, noteMeta(note), noteBody(note, (index, checked) => toggleCheck(note.id, index, checked)));
+  // In «Усі нотатки» a note in a folder shows the folder's name.
+  const folder = !state.folderId && folderOf(note);
+  card.append(head, noteMeta(note, folder ? `📁 ${folder.name}` : ''),
+    noteBody(note, (index, checked) => toggleCheck(note.id, index, checked)));
 
   const actions = el('div', 'actions');
   const edit = el('button', 'btn btn-ghost btn-small', 'Редагувати');
@@ -598,13 +672,209 @@ async function submitProfile(event) {
   }
 }
 
+// Notes of the open folder ('' = all notes), in the author's order.
+function visibleNotes() {
+  const notes = state.myNotes || [];
+  return state.folderId ? notes.filter((n) => n.folder_id === state.folderId) : notes;
+}
+
 function renderMyNotes() {
   const list = $('my-list');
-  list.replaceChildren(...(state.myNotes || []).map(renderMyNote));
-  if (state.myNotes && state.myNotes.length === 0) {
-    list.append(el('p', 'empty muted', 'Тут поки порожньо. Створіть першу нотатку.'));
+  const notes = visibleNotes();
+  list.replaceChildren(...notes.map(renderMyNote));
+  if (state.myNotes && notes.length === 0) {
+    list.append(el('p', 'empty muted', state.folderId
+      ? 'У цій папці поки порожньо. Створіть нотатку або перетягніть сюди наявну за ⋮⋮.'
+      : 'Тут поки порожньо. Створіть першу нотатку.'));
   }
   updateClamps(list);
+  renderFolders();
+}
+
+// ---------- Folders ----------
+
+function folderOf(note) {
+  return note.folder_id ? (state.folders || []).find((f) => f.id === note.folder_id) || null : null;
+}
+
+function setFolder(id) {
+  state.folderId = id;
+  try {
+    localStorage.setItem(FOLDER_KEY, id);
+  } catch (err) {
+    // Not remembered in private mode; fine.
+  }
+  renderMyNotes();
+  // Bring the open folder into view in the strip (scrollIntoView would also scroll the page).
+  const nav = $('folder-tabs');
+  const active = nav.querySelector('.tab.active');
+  if (active) {
+    const left = active.offsetLeft - nav.offsetLeft;
+    if (left < nav.scrollLeft) nav.scrollLeft = left;
+    else if (left + active.offsetWidth > nav.scrollLeft + nav.clientWidth) {
+      nav.scrollLeft = left + active.offsetWidth - nav.clientWidth;
+    }
+  }
+}
+
+function folderTab(id, name, count) {
+  const tab = el('button', 'tab folder-tab');
+  tab.type = 'button';
+  tab.dataset.folder = id;
+  const active = state.folderId === id;
+  tab.classList.toggle('active', active);
+  tab.setAttribute('aria-current', active ? 'true' : 'false');
+  tab.title = id ? `Папка «${name}»` : 'Усі нотатки. Перетягніть сюди нотатку, щоб вийняти її з папки';
+  tab.append(el('span', 'folder-name', name));
+  if (state.myNotes) tab.append(el('span', 'count', String(count)));
+  tab.addEventListener('click', () => setFolder(id));
+  return tab;
+}
+
+function renderFolders() {
+  const nav = $('folder-tabs');
+  const notes = state.myNotes || [];
+  const tabs = [folderTab('', 'Усі нотатки', notes.length)];
+  (state.folders || []).forEach((folder) => {
+    tabs.push(folderTab(folder.id, folder.name, notes.filter((n) => n.folder_id === folder.id).length));
+    if (state.folderId === folder.id) {
+      const edit = el('button', 'folder-edit', '✎');
+      edit.type = 'button';
+      edit.title = 'Перейменувати або видалити папку';
+      edit.setAttribute('aria-label', `Змінити папку «${folder.name}»`);
+      edit.addEventListener('click', () => openFolderDialog(folder));
+      tabs.push(edit);
+    }
+  });
+  const scroll = nav.scrollLeft;
+  nav.replaceChildren(...tabs);
+  nav.scrollLeft = scroll;
+  renderFolderSelect();
+}
+
+// Folder picker in the note editor.
+function renderFolderSelect(value) {
+  const select = $('note-folder');
+  const current = value !== undefined ? value : select.value;
+  const options = [el('option', '', 'Без папки')];
+  options[0].value = '';
+  (state.folders || []).forEach((folder) => {
+    const option = el('option', '', folder.name);
+    option.value = folder.id;
+    options.push(option);
+  });
+  select.replaceChildren(...options);
+  select.value = (state.folders || []).some((f) => f.id === current) ? current : '';
+}
+
+// A vertical mouse wheel scrolls the folder list sideways.
+function folderWheel(event) {
+  const nav = $('folder-tabs');
+  if (nav.scrollWidth <= nav.clientWidth || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+  const max = nav.scrollWidth - nav.clientWidth;
+  // At the end of the strip the wheel scrolls the page as usual.
+  if ((event.deltaY < 0 && nav.scrollLeft <= 0) || (event.deltaY > 0 && nav.scrollLeft >= max - 1)) return;
+  event.preventDefault();
+  nav.scrollLeft += event.deltaY;
+}
+
+let folderEditing = null; // the folder open in the dialog, null = a new folder
+
+function openFolderDialog(folder = null) {
+  folderEditing = folder;
+  $('folder-dialog-heading').textContent = folder ? 'Папка' : 'Нова папка';
+  $('folder-name').value = folder ? folder.name : '';
+  $('btn-delete-folder').hidden = !folder;
+  setStatus($('folder-form-status'), '');
+  setFolderFormBusy(false);
+  $('folder-dialog').showModal();
+  $('folder-name').focus();
+}
+
+function setFolderFormBusy(busy) {
+  state.busy = busy;
+  $('folder-form').querySelectorAll('input, button').forEach((node) => { node.disabled = busy; });
+}
+
+async function submitFolder(event) {
+  event.preventDefault();
+  if (state.busy) return;
+  const name = $('folder-name').value.trim().replace(/\s+/g, ' ');
+  const status = $('folder-form-status');
+  if (!name) return setStatus(status, 'Вкажіть назву папки.', 'error');
+  if (name.length > 50) return setStatus(status, 'Назва довша за 50 символів.', 'error');
+  setFolderFormBusy(true);
+  setStatus(status, 'Зберігаю…');
+  try {
+    const saved = await saveFolder({ id: folderEditing?.id, name });
+    setFolderFormBusy(false);
+    $('folder-dialog').close();
+    const folders = state.folders || [];
+    if (folderEditing) {
+      state.folders = folders.map((f) => (f.id === saved.id ? saved : f));
+      renderMyNotes();
+    } else {
+      state.folders = [...folders, saved];
+      setFolder(saved.id);
+    }
+    setStatus($('my-status'), folderEditing ? 'Папку перейменовано.' : 'Папку створено.', 'ok');
+  } catch (err) {
+    setFolderFormBusy(false);
+    if (handleSessionError(err)) {
+      $('folder-dialog').close();
+      return;
+    }
+    setStatus(status, errorCode(err) === 'NOT_FOUND'
+      ? 'Папку не знайдено: можливо, її вже видалено. Оновіть список.'
+      : errorText(err), 'error');
+  }
+}
+
+async function removeFolder() {
+  const folder = folderEditing;
+  if (!folder || state.busy) return;
+  if (!confirm(`Видалити папку «${folder.name}»? Нотатки з неї не зникнуть, а залишаться в «Усі нотатки».`)) return;
+  setFolderFormBusy(true);
+  setStatus($('folder-form-status'), 'Видаляю…');
+  try {
+    await deleteFolder(folder.id);
+    setFolderFormBusy(false);
+    $('folder-dialog').close();
+    state.folders = (state.folders || []).filter((f) => f.id !== folder.id);
+    (state.myNotes || []).forEach((n) => { if (n.folder_id === folder.id) n.folder_id = ''; });
+    setFolder('');
+    setStatus($('my-status'), 'Папку видалено. Її нотатки тепер без папки.', 'ok');
+  } catch (err) {
+    setFolderFormBusy(false);
+    if (handleSessionError(err)) {
+      $('folder-dialog').close();
+      return;
+    }
+    setStatus($('folder-form-status'), errorText(err), 'error');
+  }
+}
+
+// Puts a note into a folder ('' = out of any folder). The list changes at once
+// and goes back if the server refuses.
+async function moveToFolder(id, folderId) {
+  const note = (state.myNotes || []).find((n) => n.id === id);
+  if (!note || note.folder_id === folderId) return;
+  const before = note.folder_id;
+  note.folder_id = folderId;
+  renderMyNotes();
+  const target = (state.folders || []).find((f) => f.id === folderId);
+  setStatus($('my-status'), 'Переміщую…');
+  try {
+    await moveNote(id, folderId);
+    setStatus($('my-status'), target ? `Нотатку переміщено в «${target.name}».` : 'Нотатку вийнято з папки.', 'ok');
+  } catch (err) {
+    if (handleSessionError(err)) return;
+    note.folder_id = before;
+    renderMyNotes();
+    setStatus($('my-status'), errorCode(err) === 'NOT_FOUND'
+      ? 'Папку або нотатку не знайдено. Оновіть список.'
+      : errorText(err), 'error');
+  }
 }
 
 // ---------- Checklists in the list ----------
@@ -706,21 +976,32 @@ function dragHandle(note, card) {
   handle.addEventListener('keydown', (event) => {
     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
     event.preventDefault();
-    moveNote(note.id, event.key === 'ArrowUp' ? -1 : 1);
+    shiftNote(note.id, event.key === 'ArrowUp' ? -1 : 1);
   });
   return handle;
 }
 
-function moveNote(id, delta) {
-  const notes = [...(state.myNotes || [])];
-  const from = notes.findIndex((n) => n.id === id);
+function shiftNote(id, delta) {
+  const visible = visibleNotes().map((n) => n.id);
+  const from = visible.indexOf(id);
   const to = from + delta;
-  if (from === -1 || to < 0 || to >= notes.length || notes[to].pinned !== notes[from].pinned) return;
-  [notes[from], notes[to]] = [notes[to], notes[from]];
-  state.myNotes = notes;
+  const byId = new Map((state.myNotes || []).map((n) => [n.id, n]));
+  if (from === -1 || to < 0 || to >= visible.length) return;
+  if (byId.get(visible[to]).pinned !== byId.get(id).pinned) return;
+  [visible[from], visible[to]] = [visible[to], visible[from]];
+  applyVisibleOrder(visible);
   renderMyNotes();
   $('my-list').querySelector(`.note[data-id="${CSS.escape(id)}"] .drag-handle`)?.focus();
   scheduleOrderSave();
+}
+
+// The open folder shows only some notes: their new order fills the places they had
+// in the full list, so notes of other folders keep their positions.
+function applyVisibleOrder(ids) {
+  const byId = new Map((state.myNotes || []).map((n) => [n.id, n]));
+  const shown = new Set(ids);
+  const queue = ids.map((id) => byId.get(id)).filter(Boolean);
+  state.myNotes = (state.myNotes || []).map((n) => (shown.has(n.id) ? queue.shift() : n));
 }
 
 let orderTimer = null;
@@ -752,6 +1033,8 @@ function startDrag(event, card, handle) {
   const startOrder = Array.from(list.querySelectorAll('.note')).map((n) => n.dataset.id);
   let originY = event.clientY;
   let lastY = event.clientY;
+  let lastX = event.clientX;
+  let dropFolder = null; // the folder tab under the pointer, if any
   let scrollTimer = null;
   // Listen on window: moving the card in the DOM drops pointer capture on the handle.
   card.classList.add('dragging');
@@ -760,7 +1043,31 @@ function startDrag(event, card, handle) {
   const peers = () => Array.from(list.querySelectorAll('.note'))
     .filter((n) => n !== card && n.classList.contains('pinned') === pinned);
 
+  // A folder tab under the pointer: dropping there moves the note into that folder.
+  function folderUnder() {
+    const tabs = Array.from($('folder-tabs').querySelectorAll('.folder-tab'));
+    const nav = $('folder-tabs').getBoundingClientRect();
+    if (lastX < nav.left || lastX > nav.right) return null;
+    return tabs.find((tab) => {
+      const box = tab.getBoundingClientRect();
+      return lastX >= box.left && lastX <= box.right && lastY >= box.top - 4 && lastY <= box.bottom + 4;
+    }) || null;
+  }
+
+  function setDropFolder(tab) {
+    if (tab === dropFolder) return;
+    if (dropFolder) dropFolder.classList.remove('drop-target');
+    dropFolder = tab;
+    if (dropFolder) dropFolder.classList.add('drop-target');
+    card.classList.toggle('drop-ready', Boolean(dropFolder));
+  }
+
   function update() {
+    setDropFolder(folderUnder());
+    if (dropFolder || lastY < stickyBottom()) {
+      card.style.transform = `translateY(${lastY - originY}px)`;
+      return;
+    }
     // Swap with a neighbour once the pointer passes its middle.
     for (const other of peers()) {
       const box = other.getBoundingClientRect();
@@ -775,12 +1082,20 @@ function startDrag(event, card, handle) {
     card.style.transform = `translateY(${lastY - originY}px)`;
   }
 
-  // Scroll the page while the note is held near the top or bottom edge.
+  // Scroll the page while the note is held near the top or bottom edge,
+  // and the folder list while it is held near the list's left or right end.
   function autoScroll() {
     const edge = 60;
+    const top = stickyBottom();
     let dy = 0;
-    if (lastY < edge) dy = -12;
+    if (lastY > top && lastY < top + edge) dy = -12;
     else if (lastY > window.innerHeight - edge) dy = 12;
+    const nav = $('folder-tabs');
+    const box = nav.getBoundingClientRect();
+    if (lastY >= box.top && lastY <= box.bottom) {
+      if (lastX < box.left + 40) nav.scrollLeft -= 8;
+      else if (lastX > box.right - 40) nav.scrollLeft += 8;
+    }
     if (dy) {
       window.scrollBy(0, dy);
       originY -= dy;
@@ -793,6 +1108,7 @@ function startDrag(event, card, handle) {
   function onMove(e) {
     if (e.pointerId !== event.pointerId) return;
     lastY = e.clientY;
+    lastX = e.clientX;
     update();
   }
 
@@ -803,12 +1119,18 @@ function startDrag(event, card, handle) {
     window.removeEventListener('pointerup', onEnd);
     window.removeEventListener('pointercancel', onEnd);
     card.style.transform = '';
-    card.classList.remove('dragging');
+    card.classList.remove('dragging', 'drop-ready');
     document.body.classList.remove('is-dragging');
+    const target = e.type === 'pointerup' ? dropFolder : null;
+    setDropFolder(null);
+    if (target) {
+      renderMyNotes(); // back to the old order, then the note leaves for its folder
+      moveToFolder(card.dataset.id, target.dataset.folder);
+      return;
+    }
     const order = Array.from(list.querySelectorAll('.note')).map((n) => n.dataset.id);
     if (order.join() === startOrder.join()) return;
-    const byId = new Map((state.myNotes || []).map((n) => [n.id, n]));
-    state.myNotes = order.map((id) => byId.get(id)).filter(Boolean);
+    applyVisibleOrder(order);
     scheduleOrderSave();
   }
 
@@ -822,8 +1144,12 @@ function startDrag(event, card, handle) {
 async function loadMyNotes() {
   const status = $('my-status');
   setStatus(status, 'Завантаження…');
+  renderFolders();
   try {
-    state.myNotes = await listMyNotes();
+    const [notes, folders] = await Promise.all([listMyNotes(), listFolders()]);
+    state.myNotes = notes;
+    state.folders = folders;
+    if (state.folderId && !folders.some((f) => f.id === state.folderId)) state.folderId = '';
     setStatus(status, '');
     renderMyNotes();
   } catch (err) {
@@ -857,6 +1183,8 @@ function openEditor(note = null, statusText = '') {
   $('editor-heading').textContent = state.editingId ? 'Редагування нотатки' : 'Нова нотатка';
   $('note-title').value = note?.title || '';
   bodyEditor().setValue(note?.body || '');
+  // A new note goes into the open folder; an existing one shows its own folder.
+  renderFolderSelect(note ? (note.folder_id || '') : state.folderId);
   const visibility = note?.visibility === 'public' ? 'public' : 'private';
   document.querySelectorAll('input[name="visibility"]').forEach((input) => {
     input.checked = input.value === visibility;
@@ -882,6 +1210,7 @@ function editorValues() {
     title: $('note-title').value,
     body: bodyEditor().getValue(),
     visibility: visibilityValue(),
+    folder_id: $('note-folder').value,
   };
 }
 
@@ -896,7 +1225,7 @@ function cancelEditor() {
 
 function setEditorBusy(busy) {
   state.busy = busy;
-  $('note-editor').querySelectorAll('input, textarea, button').forEach((node) => {
+  $('note-editor').querySelectorAll('input, textarea, button, select').forEach((node) => {
     node.disabled = busy;
   });
   bodyEditor().setDisabled(busy);
@@ -917,7 +1246,11 @@ async function submitEditor(event) {
   setEditorBusy(true);
   setStatus(status, 'Зберігаю…');
   try {
-    const saved = await saveNote({ ...values, title, body });
+    let saved = await saveNote({ ...values, title, body });
+    // saveNote keeps an existing note's folder; a changed folder is a separate move.
+    if (values.id && (saved.folder_id || '') !== values.folder_id) {
+      saved = await moveNote(saved.id, values.folder_id);
+    }
     // An edited note keeps its place; a new one goes to the top of the unpinned notes.
     const notes = state.myNotes || [];
     const index = notes.findIndex((n) => n.id === saved.id);
@@ -982,9 +1315,22 @@ function bindEvents() {
   $('btn-other-account').addEventListener('click', handleSignOut);
   $('btn-retry').addEventListener('click', loadMe);
 
-  document.querySelectorAll('.tab').forEach((btn) => {
+  document.querySelectorAll('#main-tabs .tab').forEach((btn) => {
     btn.addEventListener('click', () => selectTab(btn.dataset.tab));
   });
+  $('btn-theme').addEventListener('click', toggleTheme);
+  $('btn-new-folder').addEventListener('click', () => openFolderDialog());
+  $('folder-form').addEventListener('submit', submitFolder);
+  $('btn-cancel-folder').addEventListener('click', () => { if (!state.busy) $('folder-dialog').close(); });
+  $('btn-delete-folder').addEventListener('click', removeFolder);
+  $('folder-dialog').addEventListener('cancel', (event) => { if (state.busy) event.preventDefault(); });
+  $('folder-tabs').addEventListener('wheel', folderWheel, { passive: false });
+  if ('ResizeObserver' in window) {
+    const observer = new ResizeObserver(updateStickyHeights);
+    observer.observe($('topbar'));
+    observer.observe($('my-bar'));
+  }
+  window.addEventListener('resize', updateStickyHeights);
   window.addEventListener('hashchange', () => {
     const route = routeFromHash();
     if (state.user && !sameRoute(route)) openRoute(route);
@@ -1021,6 +1367,7 @@ function bindEvents() {
 }
 
 async function start() {
+  renderThemeButton();
   if (!isApiConfigured()) {
     showError('API ще не підключено: вкажіть API_URL у js/config.js.');
     return;
