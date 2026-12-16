@@ -26,6 +26,16 @@ function actionMe_(user) {
   return { email: user.email, name: user.name, role: user.role };
 }
 
+/** Map email -> display name of everyone in Users (inactive too, so old notes keep a name). */
+function userNames_() {
+  var names = {};
+  readRows_('Users').forEach(function (row) {
+    var email = normalizeEmail_(row.email);
+    if (email) names[email] = cellText_(row.name).trim() || email;
+  });
+  return names;
+}
+
 function normalizeEmail_(email) {
   return String(email || '').trim().toLowerCase();
 }

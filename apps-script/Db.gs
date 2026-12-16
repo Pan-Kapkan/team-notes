@@ -40,24 +40,57 @@ function readRows_(name) {
   });
 }
 
-/** Appends a row built from an object keyed by header. Call inside withLock_. */
+/**
+ * Appends a row built from an object keyed by header. Call inside withLock_.
+ * The row is formatted as plain text first, so Sheets never turns user text
+ * (e.g. "1/2", "007", ISO dates) into numbers or dates.
+ */
 function appendRow_(name, obj) {
   var sheet = getSheet_(name);
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
-  sheet.appendRow(headers.map(function (h) {
-    return sanitizeCell_(obj[h] === undefined ? '' : obj[h]);
-  }));
+  var headers = getHeaders_(sheet);
+  var rowIndex = sheet.getLastRow() + 1;
+  if (rowIndex > sheet.getMaxRows()) {
+    sheet.insertRowsAfter(sheet.getMaxRows(), 1);
+  }
+  var range = sheet.getRange(rowIndex, 1, 1, headers.length);
+  range.setNumberFormat('@');
+  range.setValues([headers.map(function (h) {
+    return toCellValue_(obj[h]);
+  })]);
+  return rowIndex;
 }
 
 /** Updates named fields of an existing row (rowIndex is 1-based). Call inside withLock_. */
 function updateRow_(name, rowIndex, fields) {
   var sheet = getSheet_(name);
-  var headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+  var headers = getHeaders_(sheet);
   Object.keys(fields).forEach(function (key) {
     var col = headers.indexOf(key);
     if (col === -1) throw new Error('Unknown column "' + key + '" in ' + name);
-    sheet.getRange(rowIndex, col + 1).setValue(sanitizeCell_(fields[key]));
+    var cell = sheet.getRange(rowIndex, col + 1);
+    cell.setNumberFormat('@');
+    cell.setValue(toCellValue_(fields[key]));
   });
+}
+
+function getHeaders_(sheet) {
+  return sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+}
+
+/** Values are stored as text; booleans as "TRUE"/"FALSE" (isTrue_ reads both forms). */
+function toCellValue_(value) {
+  if (value === undefined || value === null) return '';
+  if (value === true) return 'TRUE';
+  if (value === false) return 'FALSE';
+  return sanitizeCell_(String(value));
+}
+
+/** Reads a cell as text: dates become ISO strings, the formula guard quote is removed. */
+function cellText_(value) {
+  if (value === undefined || value === null) return '';
+  if (value instanceof Date) return value.toISOString();
+  var text = String(value);
+  return /^'[=+\-@]/.test(text) ? text.slice(1) : text;
 }
 
 /** All writes go through the script lock. */

@@ -16,7 +16,11 @@ var SERVICE_NAME = 'team-notes';
  */
 function getActions_() {
   return {
-    me: actionMe_
+    me: actionMe_,
+    listMyNotes: actionListMyNotes_,
+    listPublicNotes: actionListPublicNotes_,
+    saveNote: actionSaveNote_,
+    deleteNote: actionDeleteNote_
   };
 }
 
@@ -36,7 +40,8 @@ function doPost(e) {
     }
     // Every action starts with token + user verification. No exceptions.
     var user = authenticate_(request.idToken);
-    var data = handler(user, request.payload || {});
+    var payload = request.payload && typeof request.payload === 'object' ? request.payload : {};
+    var data = handler(user, payload);
     return jsonResponse_({ ok: true, data: data === undefined ? null : data });
   } catch (err) {
     return jsonResponse_({ ok: false, error: toErrorBody_(err) });
