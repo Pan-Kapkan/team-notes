@@ -3,7 +3,7 @@
 // The value is the plain-text markup from rich.js; the editor never reads or writes innerHTML.
 import {
   parseBlocks, blocksToMarkdown, listNumbers, parseInline, appendInline, inlineFromDom,
-  blockElement, safeHref, safeImageSrc, imageElement, MAX_INDENT, TEXT_COLORS,
+  blockElement, safeHref, safeImageSrc, MAX_INDENT, TEXT_COLORS,
 } from './rich.js';
 import { icon } from './icons.js';
 
@@ -28,23 +28,19 @@ const TOOLBAR = [
   { id: 'bold', text: 'B', cls: 'tb-bold', title: 'Жирний (Ctrl+B)', cmd: 'bold', split: 'inline' },
   { id: 'list', ico: 'list', title: 'Маркований список (- пробіл)', block: 'ul', split: 'lists' },
   { id: 'color', text: 'A', cls: 'tb-color', title: 'Колір тексту', menu: 'color' },
-  { id: 'image', ico: 'image', title: 'Зображення за посиланням', cmd: 'image' },
-  { id: 'code', ico: 'code', title: 'Код', cmd: 'code' },
   { id: 'emoji', ico: 'emoji', title: 'Емоджі', menu: 'emoji' },
   { id: 'insert', ico: 'plus', title: 'Вставити', menu: 'insert' },
   { id: 'link', ico: 'link', title: 'Посилання (Ctrl+K)', cmd: 'link' },
   { id: 'undo', ico: 'undo', title: 'Скасувати (Ctrl+Z)', cmd: 'undo' },
   { id: 'redo', ico: 'redo', title: 'Повторити (Ctrl+Y)', cmd: 'redo' },
-  { id: 'history', ico: 'history', title: 'Історія версій', cmd: 'history' },
   { id: 'more', ico: 'more', title: 'Ще', menu: 'more' },
 ];
 
 const MENUS = {
   style: [
     { label: 'Звичайний текст', block: 'p' },
-    { label: 'Заголовок', block: 'h1', cls: 'mi-h1' },
     { label: 'Підзаголовок', block: 'h2', cls: 'mi-h2' },
-    { label: 'Малий підзаголовок', block: 'h3', cls: 'mi-h3' },
+    { label: 'Заголовок', block: 'h1', cls: 'mi-h1' },
     { label: 'Цитата', block: 'quote' },
   ],
   inline: [
@@ -55,17 +51,18 @@ const MENUS = {
     { label: 'Код', cmd: 'code', cls: 'mi-code' },
   ],
   lists: [
-    { label: 'Маркований список', hint: '- ', block: 'ul' },
-    { label: 'Нумерований список', hint: '1. ', block: 'ol' },
-    { label: 'Чеклист', hint: '[] ', block: 'todo' },
+    { label: 'Маркований список', ico: 'bullet', icoCls: 'ico ico-dot', block: 'ul' },
+    { label: 'Нумерований список', mark: '1.', block: 'ol' },
+    { label: 'Чеклист', ico: 'checkSquare', block: 'todo' },
   ],
   insert: [
     { label: 'Роздільник', hint: '---', cmd: 'hr', ico: 'divider' },
     { label: 'Цитата', hint: '> ', block: 'quote', ico: 'quote' },
-    { label: 'Зображення', cmd: 'image', ico: 'image' },
     { label: 'Посилання', hint: 'Ctrl+K', cmd: 'link', ico: 'link' },
   ],
   more: [
+    { label: 'Код', cmd: 'code', ico: 'code' },
+    { label: 'Історія версій', cmd: 'history', ico: 'history', needsHistory: true },
     { label: 'Збільшити відступ', hint: 'Tab', cmd: 'indent', ico: 'indent' },
     { label: 'Зменшити відступ', hint: 'Shift+Tab', cmd: 'outdent', ico: 'outdent' },
     { label: 'Очистити форматування', cmd: 'clear', ico: 'eraser' },
@@ -196,7 +193,12 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
         row.type = 'button';
         row.className = `tb-menu-item ${item.cls || ''}`;
         row.setAttribute('role', 'menuitem');
-        if (item.ico) row.append(icon(item.ico));
+        if (item.ico) row.append(icon(item.ico, item.icoCls));
+        else if (item.mark) row.append(Object.assign(document.createElement('span'), { className: 'mi-mark', textContent: item.mark }));
+        if (item.needsHistory && !(historyEnabled && onHistory)) {
+          row.disabled = true;
+          row.title = 'Історія з’являється після першого збереження нотатки';
+        }
         const label = document.createElement('span');
         label.className = 'mi-label';
         label.textContent = item.label;
@@ -854,28 +856,6 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
     });
   }
 
-  function insertImage() {
-    const range = selectionRange();
-    if (!range) return;
-    const saved = range.cloneRange();
-    openImageDialog((result) => {
-      root.focus();
-      const sel = window.getSelection();
-      sel.removeAllRanges();
-      sel.addRange(saved);
-      step(() => {
-        const img = imageElement(result.src, result.alt);
-        saved.deleteContents();
-        saved.insertNode(img);
-        const r = document.createRange();
-        r.setStartAfter(img);
-        r.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(r);
-      });
-    });
-  }
-
   function runTool(item) {
     if (root.contentEditable !== 'true') return;
     if (item.cmd === 'undo') return undo();
@@ -888,7 +868,6 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
     if (item.block) return item.block === 'p' ? setBlocksPlain() : toggleBlockType(item.block);
     if (item.cmd === 'hr') return insertDivider();
     if (item.cmd === 'link') return editLink();
-    if (item.cmd === 'image') return insertImage();
     if (item.cmd === 'code') return toggleCode();
     if (item.cmd === 'indent') return changeIndent(1);
     if (item.cmd === 'outdent') return changeIndent(-1);
@@ -1003,6 +982,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
     const type = blk ? blk.dataset.type : '';
     const mark = (id, active) => {
       const b = buttons.get(id);
+      if (!b) return;
       b.classList.toggle('active', active);
       b.setAttribute('aria-pressed', String(active));
     };
@@ -1015,11 +995,9 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
     mark('list', ['ul', 'ol', 'todo'].includes(type));
     const range = selectionRange();
     const startEl = range && (range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement);
-    mark('code', Boolean(startEl && startEl.closest('code')));
     mark('link', Boolean(startEl && startEl.closest('a')));
     buttons.get('undo').disabled = root.contentEditable !== 'true' || (historyIndex <= 0 && !snapshotTimer);
     buttons.get('redo').disabled = root.contentEditable !== 'true' || historyIndex >= history.length - 1;
-    buttons.get('history').disabled = root.contentEditable !== 'true' || !historyEnabled;
   }
 
   // ---------- Events ----------
@@ -1225,93 +1203,4 @@ function buildLinkDialog() {
 function openLinkDialog(values, done) {
   if (!linkDialog) linkDialog = buildLinkDialog();
   linkDialog.open(values, done);
-}
-
-// ---------- Image dialog ----------
-
-let imageDialog = null;
-
-function buildImageDialog() {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'dialog dialog-small link-dialog';
-  dialog.setAttribute('aria-labelledby', 'image-dialog-heading');
-  const form = document.createElement('form');
-  form.className = 'dialog-form';
-  form.noValidate = true;
-  const heading = document.createElement('h2');
-  heading.id = 'image-dialog-heading';
-  heading.textContent = 'Зображення';
-  const note = document.createElement('p');
-  note.className = 'muted';
-  note.textContent = 'Вставте посилання на картинку в інтернеті (https://…). Файли з комп’ютера поки не завантажуються.';
-  const field = (labelText, input) => {
-    const label = document.createElement('label');
-    label.className = 'field';
-    const span = document.createElement('span');
-    span.textContent = labelText;
-    label.append(span, input);
-    return label;
-  };
-  const urlInput = document.createElement('input');
-  urlInput.type = 'url';
-  urlInput.placeholder = 'https://…';
-  urlInput.autocomplete = 'off';
-  urlInput.spellcheck = false;
-  const altInput = document.createElement('input');
-  altInput.type = 'text';
-  altInput.maxLength = 200;
-  altInput.placeholder = 'Необов’язково';
-  altInput.autocomplete = 'off';
-  const status = document.createElement('p');
-  status.className = 'status';
-  status.setAttribute('role', 'status');
-  const actions = document.createElement('div');
-  actions.className = 'actions';
-  const save = document.createElement('button');
-  save.type = 'submit';
-  save.className = 'btn';
-  save.textContent = 'Вставити';
-  const cancel = document.createElement('button');
-  cancel.type = 'button';
-  cancel.className = 'btn btn-ghost';
-  cancel.textContent = 'Скасувати';
-  actions.append(save, cancel);
-  form.append(heading, note, field('Адреса зображення', urlInput), field('Опис', altInput), status, actions);
-  dialog.append(form);
-  document.body.append(dialog);
-
-  let onDone = null;
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const raw = urlInput.value.trim();
-    const src = raw ? safeImageSrc(/^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`) : '';
-    if (!src) {
-      status.textContent = raw ? 'Підходять лише адреси http:// або https://' : 'Вставте адресу зображення.';
-      status.dataset.kind = 'error';
-      urlInput.focus();
-      return;
-    }
-    const done = onDone;
-    onDone = null;
-    dialog.close();
-    if (done) done({ src, alt: altInput.value.replace(/\s+/g, ' ').trim() });
-  });
-  cancel.addEventListener('click', () => { onDone = null; dialog.close(); });
-  dialog.addEventListener('close', () => { onDone = null; });
-  return {
-    open(done) {
-      onDone = done;
-      urlInput.value = '';
-      altInput.value = '';
-      status.textContent = '';
-      status.dataset.kind = '';
-      dialog.showModal();
-      urlInput.focus();
-    },
-  };
-}
-
-function openImageDialog(done) {
-  if (!imageDialog) imageDialog = buildImageDialog();
-  imageDialog.open(done);
 }

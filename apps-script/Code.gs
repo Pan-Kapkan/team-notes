@@ -24,6 +24,7 @@ function getActions_() {
     setNotePinned: actionSetNotePinned_,
     reorderNotes: actionReorderNotes_,
     moveNote: actionMoveNote_,
+    setNoteDeadline: actionSetNoteDeadline_,
     listFolders: actionListFolders_,
     saveFolder: actionSaveFolder_,
     deleteFolder: actionDeleteFolder_,

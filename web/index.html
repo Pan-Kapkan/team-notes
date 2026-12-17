@@ -8,11 +8,11 @@
   <link rel="preload" href="fonts/montserrat-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/styles.css">
   <script>
-    // Theme before the first paint, so a dark page does not flash white. Light by default.
+    // Theme before the first paint, so the page does not flash. Dark by default, then the person's choice.
     try {
-      document.documentElement.dataset.theme = localStorage.getItem('tn_theme') === 'dark' ? 'dark' : 'light';
+      document.documentElement.dataset.theme = localStorage.getItem('tn_theme') === 'light' ? 'light' : 'dark';
     } catch (err) {
-      document.documentElement.dataset.theme = 'light';
+      document.documentElement.dataset.theme = 'dark';
     }
   </script>
   <script src="https://accounts.google.com/gsi/client" async></script>
@@ -89,21 +89,6 @@
             <span class="editor-hint muted">Підказка: на початку рядка наберіть «# », «## », «- », «1. » або «[] » і пробіл. Посилання: виділіть текст і натисніть Ctrl+K.</span>
             <span id="note-body-count" class="counter muted"></span>
           </div>
-          <label class="field">
-            <span>Папка</span>
-            <select id="note-folder"></select>
-          </label>
-          <fieldset class="field visibility">
-            <legend>Хто бачить</legend>
-            <label class="choice">
-              <input type="radio" name="visibility" value="private" checked>
-              <span><strong>Прихована</strong> <span class="muted">— лише ви</span></span>
-            </label>
-            <label class="choice">
-              <input type="radio" name="visibility" value="public">
-              <span><strong>Публічна</strong> <span class="muted">— колеги бачать у вашому профілі</span></span>
-            </label>
-          </fieldset>
           <p id="editor-status" class="status" role="status" aria-live="polite"></p>
           <div class="actions">
             <button type="submit" id="btn-save-note" class="btn">Зберегти</button>
@@ -192,7 +177,8 @@
       <div class="actions">
         <button type="submit" id="btn-save-folder" class="btn">Зберегти</button>
         <button type="button" id="btn-cancel-folder" class="btn btn-ghost">Скасувати</button>
-        <button type="button" id="btn-delete-folder" class="btn btn-danger push-right" hidden>Видалити папку</button>
+        <button type="button" id="btn-delete-folder" class="icon-btn danger-icon push-right" hidden
+          title="Видалити папку" aria-label="Видалити папку"></button>
       </div>
     </form>
   </dialog>

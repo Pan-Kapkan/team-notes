@@ -25,6 +25,9 @@ export const ICONS = {
   indent: ['M4 6h16M10 12h10M4 18h16', 'M4 10l3 2-3 2'],
   outdent: ['M4 6h16M10 12h10M4 18h16', 'M7 10l-3 2 3 2'],
   eraser: ['M7 20h10', 'M5 15l7-10 7 5-6 8H8z'],
+  bullet: ['M12 12h.01'],
+  checkSquare: ['M4 4h16v16H4z', 'M8 12.5l3 3 5.5-6.5'],
+  calendar: ['M4 6h16v14H4z', 'M4 10h16', 'M8 3v4M16 3v4'],
 };
 
 export function icon(name, className = 'ico') {

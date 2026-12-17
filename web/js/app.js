@@ -1,6 +1,6 @@
 // UI: sections, rendering, events. User text is inserted via textContent only.
 import {
-  me, listMyNotes, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote,
+  me, listMyNotes, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote, setNoteDeadline,
   listFolders, saveFolder, deleteFolder, reorderFolders, setGeneralFolderName, listNoteVersions,
   listTeam, getProfile, updateProfile,
   ApiError,
@@ -322,19 +322,23 @@ function renderMyNote(note) {
   head.append(el('h3', 'note-title', note.title || 'Без назви'));
 
   const tools = el('div', 'note-tools');
-  const edit = iconButton('note-btn', 'pencil', 'Редагувати');
-  edit.addEventListener('click', () => openEditor(note));
   const isPublic = note.visibility === 'public';
   const eye = iconButton(`note-btn eye-btn${isPublic ? ' is-public' : ''}`, isPublic ? 'eye' : 'eyeOff',
-    isPublic ? 'Публічна: бачать колеги. Натисніть, щоб приховати' : 'Прихована: бачите лише ви. Натисніть, щоб зробити публічною');
+    isPublic ? 'Публічна' : 'Прихована');
   eye.addEventListener('click', () => toggleVisibility(note.id));
   const more = iconButton('note-btn', 'kebab', 'Дії з нотаткою');
   more.setAttribute('aria-haspopup', 'true');
   more.addEventListener('click', () => openNoteMenu(note, more, row));
-  tools.append(edit, pinButton(note), eye, more);
+  tools.append(deadlineControl(note), pinButton(note), eye, more);
   head.append(tools);
 
   card.append(head, noteBody(note, (index, checked) => toggleCheck(note.id, index, checked)));
+  // A double click on the note opens it for editing (not on its buttons, links or checkboxes).
+  card.addEventListener('dblclick', (event) => {
+    if (event.target.closest('button, a, input, .note-tools')) return;
+    window.getSelection()?.removeAllRanges();
+    openEditor((state.myNotes || []).find((n) => n.id === note.id) || note);
+  });
   row.append(dragHandle(note, row), card);
   return row;
 }
@@ -347,6 +351,184 @@ function renderProfileNote(note) {
   card.append(head, noteBody(note));
   return card;
 }
+
+// ---------- Deadlines ----------
+
+const deadlineFormat = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short' });
+const deadlineFormatYear = new Intl.DateTimeFormat('uk-UA', { day: 'numeric', month: 'short', year: 'numeric' });
+const monthFormat = new Intl.DateTimeFormat('uk-UA', { month: 'long', year: 'numeric' });
+const WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function dayKey(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function parseDay(key) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key || '');
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+}
+
+function deadlineLabel(key) {
+  const date = parseDay(key);
+  if (!date) return '';
+  const fmt = date.getFullYear() === new Date().getFullYear() ? deadlineFormat : deadlineFormatYear;
+  return fmt.format(date).replace(/\.$/, '');
+}
+
+// Deadline: the date (if set) and a calendar button, in place of the old pencil.
+function deadlineControl(note) {
+  const wrap = el('div', 'deadline');
+  const today = dayKey(new Date());
+  if (note.deadline) {
+    const label = el('button', `deadline-date${note.deadline < today ? ' overdue' : note.deadline === today ? ' today' : ''}`,
+      deadlineLabel(note.deadline));
+    label.type = 'button';
+    label.title = note.deadline < today ? 'Дедлайн минув' : 'Дедлайн';
+    label.addEventListener('click', () => openCalendar(note, label));
+    wrap.append(label);
+  }
+  const button = iconButton('note-btn', 'calendar', note.deadline ? 'Змінити дедлайн' : 'Встановити дедлайн');
+  button.setAttribute('aria-haspopup', 'true');
+  button.addEventListener('click', () => openCalendar(note, button));
+  wrap.append(button);
+  return wrap;
+}
+
+let calendar = null; // { node, anchor, noteId, month: Date }
+
+function closeCalendar() {
+  if (!calendar) return;
+  calendar.node.remove();
+  calendar.anchor.setAttribute('aria-expanded', 'false');
+  calendar = null;
+  document.removeEventListener('mousedown', outsideCalendar, true);
+  document.removeEventListener('keydown', calendarKey, true);
+}
+
+function outsideCalendar(event) {
+  if (calendar && !calendar.node.contains(event.target) && !calendar.anchor.contains(event.target)) closeCalendar();
+}
+
+function calendarKey(event) {
+  if (event.key !== 'Escape' || !calendar) return;
+  const anchor = calendar.anchor;
+  closeCalendar();
+  anchor.focus();
+}
+
+function openCalendar(note, anchor) {
+  const same = calendar && calendar.anchor === anchor;
+  closeCalendar();
+  if (same) return;
+  const selected = parseDay(note.deadline);
+  const base = selected || new Date();
+  calendar = {
+    node: el('div', 'calendar'),
+    anchor,
+    noteId: note.id,
+    month: new Date(base.getFullYear(), base.getMonth(), 1),
+  };
+  calendar.node.setAttribute('role', 'dialog');
+  calendar.node.setAttribute('aria-label', 'Дедлайн');
+  document.body.append(calendar.node);
+  renderCalendar();
+  anchor.setAttribute('aria-expanded', 'true');
+  document.addEventListener('mousedown', outsideCalendar, true);
+  document.addEventListener('keydown', calendarKey, true);
+  calendar.node.querySelector('.cal-day.selected, .cal-day.today')?.focus();
+}
+
+function renderCalendar() {
+  const { node, anchor, month } = calendar;
+  const note = (state.myNotes || []).find((n) => n.id === calendar.noteId);
+  const selected = note ? note.deadline : '';
+  const today = dayKey(new Date());
+
+  const navButton = (text, label, delta) => {
+    const b = el('button', 'cal-nav', text);
+    b.type = 'button';
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', () => {
+      calendar.month = new Date(month.getFullYear(), month.getMonth() + delta, 1);
+      renderCalendar();
+    });
+    return b;
+  };
+  const head = el('div', 'cal-head');
+  const title = monthFormat.format(month).replace(/\s*р\.$/, '');
+  head.append(navButton('«', 'Попередній рік', -12), navButton('‹', 'Попередній місяць', -1),
+    el('span', 'cal-title', title.charAt(0).toUpperCase() + title.slice(1)),
+    navButton('›', 'Наступний місяць', 1), navButton('»', 'Наступний рік', 12));
+
+  const grid = el('div', 'cal-grid');
+  WEEKDAYS.forEach((d) => grid.append(el('span', 'cal-wd', d)));
+  // Six weeks from the Monday on or before the 1st.
+  const start = new Date(month.getFullYear(), month.getMonth(), 1 - ((month.getDay() + 6) % 7));
+  for (let i = 0; i < 42; i++) {
+    const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+    const key = dayKey(date);
+    const cls = ['cal-day'];
+    if (date.getMonth() !== month.getMonth()) cls.push('other');
+    if (key === today) cls.push('today');
+    if (key === selected) cls.push('selected');
+    const b = el('button', cls.join(' '), String(date.getDate()));
+    b.type = 'button';
+    b.setAttribute('aria-label', deadlineFormatYear.format(date));
+    if (key === selected) b.setAttribute('aria-pressed', 'true');
+    b.addEventListener('click', () => chooseDeadline(key === selected ? '' : key));
+    grid.append(b);
+  }
+
+  const foot = el('div', 'cal-foot');
+  const todayBtn = el('button', 'cal-link', 'Сьогодні');
+  todayBtn.type = 'button';
+  todayBtn.addEventListener('click', () => chooseDeadline(today));
+  foot.append(todayBtn);
+  if (selected) {
+    const clear = el('button', 'cal-link danger', 'Прибрати дедлайн');
+    clear.type = 'button';
+    clear.addEventListener('click', () => chooseDeadline(''));
+    foot.append(clear);
+  }
+  node.replaceChildren(head, grid, foot);
+
+  const box = anchor.getBoundingClientRect();
+  const width = node.offsetWidth;
+  const height = node.offsetHeight;
+  node.style.left = `${Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8))}px`;
+  const below = box.bottom + 6;
+  node.style.top = `${below + height > window.innerHeight - 8 && box.top - height - 6 > 8 ? box.top - height - 6 : below}px`;
+}
+
+// Saves the deadline at once ('' removes it); goes back if the server refuses.
+async function chooseDeadline(key) {
+  const id = calendar && calendar.noteId;
+  closeCalendar();
+  const note = (state.myNotes || []).find((n) => n.id === id);
+  if (!note || (note.deadline || '') === key) return;
+  const before = note.deadline || '';
+  note.deadline = key;
+  renderMyNotes();
+  try {
+    await setNoteDeadline(id, key);
+  } catch (err) {
+    if (handleSessionError(err)) return;
+    note.deadline = before;
+    renderMyNotes();
+    setStatus($('my-status'), `Дедлайн не збережено. ${errorText(err)}`, 'error');
+  }
+}
+
+window.addEventListener('resize', closeCalendar);
+window.addEventListener('scroll', () => {
+  if (calendar) renderCalendar();
+}, { passive: true });
+
 
 // ---------- Note menu (⋮) ----------
 
@@ -379,6 +561,14 @@ function openNoteMenu(note, anchor, row) {
   if (same) return;
   const node = el('div', 'tb-menu note-menu');
   node.setAttribute('role', 'menu');
+  const edit = el('button', 'tb-menu-item');
+  edit.type = 'button';
+  edit.setAttribute('role', 'menuitem');
+  edit.append(icon('pencil'), el('span', 'mi-label', 'Редагувати'));
+  edit.addEventListener('click', () => {
+    closeNoteMenu();
+    openEditor(note);
+  });
   const del = el('button', 'tb-menu-item danger');
   del.type = 'button';
   del.setAttribute('role', 'menuitem');
@@ -387,7 +577,7 @@ function openNoteMenu(note, anchor, row) {
     closeNoteMenu();
     removeNote(note, row);
   });
-  node.append(del);
+  node.append(edit, del);
   document.body.append(node);
   const box = anchor.getBoundingClientRect();
   node.style.left = `${Math.max(8, Math.min(box.right - node.offsetWidth, window.innerWidth - node.offsetWidth - 8))}px`;
@@ -396,7 +586,7 @@ function openNoteMenu(note, anchor, row) {
   noteMenu = { node, anchor };
   document.addEventListener('mousedown', outsideNoteMenu, true);
   document.addEventListener('keydown', noteMenuKey, true);
-  del.focus();
+  edit.focus();
 }
 
 // The eye button: public <-> private, saved at once.
@@ -835,7 +1025,6 @@ function renderFolders() {
   const scroll = nav.scrollLeft;
   nav.replaceChildren(...tabs);
   nav.scrollLeft = scroll;
-  renderFolderSelect();
 }
 
 // ---------- Reordering folders ----------
@@ -948,21 +1137,6 @@ function startFolderDrag(event, tab) {
     tab.addEventListener('contextmenu', noMenu);
     holdTimer = setTimeout(begin, FOLDER_HOLD_MS);
   }
-}
-
-// Folder picker in the note editor.
-function renderFolderSelect(value) {
-  const select = $('note-folder');
-  const current = value !== undefined ? value : select.value;
-  const options = [el('option', '', 'Без папки')];
-  options[0].value = '';
-  (state.folders || []).forEach((folder) => {
-    const option = el('option', '', folder.name);
-    option.value = folder.id;
-    options.push(option);
-  });
-  select.replaceChildren(...options);
-  select.value = (state.folders || []).some((f) => f.id === current) ? current : '';
 }
 
 // A vertical mouse wheel scrolls the folder list sideways.
@@ -1393,9 +1567,10 @@ async function loadMyNotes() {
 
 // ---------- Editor ----------
 
-function visibilityValue() {
-  return document.querySelector('input[name="visibility"]:checked')?.value || 'private';
-}
+// The form has no folder or visibility fields: a new note is private and goes into the open
+// folder; an edited note keeps its own (they change with the eye button and by dragging).
+let editorFolderId = '';
+let editorVisibility = 'private';
 
 let richEditor = null;
 
@@ -1421,12 +1596,8 @@ function openEditor(note = null, statusText = '') {
   $('note-title').value = note?.title || '';
   bodyEditor().setValue(note?.body || '');
   bodyEditor().setHistoryEnabled(Boolean(state.editingId));
-  // A new note goes into the open folder; an existing one shows its own folder.
-  renderFolderSelect(note ? (note.folder_id || '') : state.folderId);
-  const visibility = note?.visibility === 'public' ? 'public' : 'private';
-  document.querySelectorAll('input[name="visibility"]').forEach((input) => {
-    input.checked = input.value === visibility;
-  });
+  editorFolderId = note ? (note.folder_id || '') : state.folderId;
+  editorVisibility = note?.visibility === 'public' ? 'public' : 'private';
   $('note-editor').dataset.initial = JSON.stringify(editorValues());
   setStatus($('editor-status'), statusText, statusText ? 'warn' : '');
   updateCounter();
@@ -1447,9 +1618,15 @@ function editorValues() {
     id: state.editingId,
     title: $('note-title').value,
     body: bodyEditor().getValue(),
-    visibility: visibilityValue(),
-    folder_id: $('note-folder').value,
+    visibility: currentEditorVisibility(),
+    folder_id: editorFolderId,
   };
+}
+
+// The eye button may change an open note's visibility; saving keeps the latest one.
+function currentEditorVisibility() {
+  const note = state.editingId && (state.myNotes || []).find((n) => n.id === state.editingId);
+  return note ? note.visibility : editorVisibility;
 }
 
 function isEditorDirty() {
@@ -1484,11 +1661,7 @@ async function submitEditor(event) {
   setEditorBusy(true);
   setStatus(status, 'Зберігаю…');
   try {
-    let saved = await saveNote({ ...values, title, body });
-    // saveNote keeps an existing note's folder; a changed folder is a separate move.
-    if (values.id && (saved.folder_id || '') !== values.folder_id) {
-      saved = await moveNote(saved.id, values.folder_id);
-    }
+    const saved = await saveNote({ ...values, title, body });
     // An edited note keeps its place; a new one goes to the top of the unpinned notes.
     const notes = state.myNotes || [];
     const index = notes.findIndex((n) => n.id === saved.id);
@@ -1620,6 +1793,7 @@ function bindEvents() {
   $('btn-theme').addEventListener('click', toggleTheme);
   $('btn-new-folder').addEventListener('click', () => openFolderDialog(null, true));
   $('btn-new-folder').replaceChildren(icon('folderPlus'));
+  $('btn-delete-folder').replaceChildren(icon('trash'));
   $('btn-signout-profile').addEventListener('click', () => {
     if (state.busy) return;
     $('profile-dialog').close();
