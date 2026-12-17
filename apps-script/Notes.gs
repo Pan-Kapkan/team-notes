@@ -230,6 +230,42 @@ function actionListNoteVersions_(user, payload) {
     .slice(0, VERSIONS_LIST_MAX);
 }
 
+/**
+ * Action `setNoteDeadline`: sets the deadline of the author's own note ('YYYY-MM-DD'),
+ * or removes it (''). Returns the note.
+ */
+function actionSetNoteDeadline_(user, payload) {
+  var id = payload && typeof payload.id === 'string' ? payload.id : '';
+  if (!id) throw apiError_('VALIDATION', 'Missing note id');
+  var deadline = payload.deadline === null || payload.deadline === undefined ? '' : payload.deadline;
+  if (typeof deadline !== 'string' || (deadline && !isValidDay_(deadline))) {
+    throw apiError_('VALIDATION', 'deadline must be YYYY-MM-DD or empty');
+  }
+  return withLock_(function () {
+    ensureColumns_('Notes');
+    var row = findOwnNote_(user, id);
+    // updated_at is left alone: a deadline does not change the note's text.
+    updateRow_('Notes', row._row, { deadline: deadline });
+    row.deadline = deadline;
+    return toMyNote_(row);
+  });
+}
+
+/** A real calendar day written as YYYY-MM-DD. */
+function isValidDay_(value) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return false;
+  var d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+/** Deadline cell as 'YYYY-MM-DD' (a cell Sheets turned into a date is read back too). */
+function deadlineText_(value) {
+  if (value instanceof Date) return Utilities.formatDate(value, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var text = cellText_(value).trim();
+  return isValidDay_(text) ? text : '';
+}
+
 /** The author's own non-deleted rows. */
 function ownNotes_(user, rows) {
   return rows.filter(function (row) {
@@ -304,6 +340,7 @@ function toMyNote_(row) {
     visibility: cellText_(row.visibility) === 'public' ? 'public' : 'private',
     pinned: isTrue_(row.pinned),
     folder_id: cellText_(row.folder_id),
+    deadline: deadlineText_(row.deadline),
     created_at: cellText_(row.created_at),
     updated_at: cellText_(row.updated_at)
   };

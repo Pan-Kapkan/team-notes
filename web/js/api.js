@@ -76,7 +76,8 @@ export function me() {
 
 // All notes of the current user (public + private), in their own order:
 // pinned first, then the order set by reorderNotes, new notes on top.
-// [{ id, title, body, visibility, pinned, folder_id, created_at, updated_at }]
+// [{ id, title, body, visibility, pinned, folder_id, deadline, created_at, updated_at }]
+// deadline: 'YYYY-MM-DD' or ''.
 // folder_id: '' = not in a folder. body is plain text with light markup (see rich.js), never HTML.
 export function listMyNotes() {
   return call('listMyNotes');
@@ -99,6 +100,11 @@ export function saveNote({ id, title, body, visibility, folder_id }) {
 // Moves an own note into an own folder, or out of any folder (folderId ''). Returns the note.
 export function moveNote(id, folderId) {
   return call('moveNote', { id, folder_id: folderId || '' });
+}
+
+// Sets the deadline of an own note: 'YYYY-MM-DD', or '' to remove it. Returns the note.
+export function setNoteDeadline(id, deadline) {
+  return call('setNoteDeadline', { id, deadline: deadline || '' });
 }
 
 // Own folders in their order: [{ id, name, created_at }].
