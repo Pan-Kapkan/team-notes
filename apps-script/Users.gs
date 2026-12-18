@@ -168,28 +168,55 @@ function actionListTeam_(user) {
 function actionGetProfile_(user, payload) {
   var member = findMemberByKey_(payload);
   var email = member.email;
+  var owner = { email: email };
 
-  var notes = readRows_('Notes')
+  // Public notes in the owner's own order (pinned first, then their manual order).
+  var rows = readRows_('Notes')
     .filter(function (row) {
       return normalizeEmail_(row.author_email) === email &&
         cellText_(row.visibility) === 'public' &&
         !isTrue_(row.deleted);
     })
-    .map(function (row) {
-      return {
-        id: cellText_(row.id),
-        title: cellText_(row.title),
-        body: cellText_(row.body),
-        color: noteColor_(row.color),
-        created_at: cellText_(row.created_at),
-        updated_at: cellText_(row.updated_at)
-      };
+    .sort(byMyOrder_);
+
+  // Folders are shown to colleagues only when they hold at least one public note.
+  var folderRows = ownFolders_(owner, readRowsIfAny_('Folders'));
+  var folderIds = {};
+  folderRows.forEach(function (f) { folderIds[cellText_(f.id)] = true; });
+  var used = {};
+  var notes = rows.map(function (row) {
+    var folderId = cellText_(row.folder_id);
+    if (!folderIds[folderId]) folderId = '';
+    if (folderId) used[folderId] = true;
+    return {
+      id: cellText_(row.id),
+      title: cellText_(row.title),
+      body: cellText_(row.body),
+      color: noteColor_(row.color),
+      pinned: isTrue_(row.pinned),
+      folder_id: folderId,
+      created_at: cellText_(row.created_at),
+      updated_at: cellText_(row.updated_at)
+    };
+  });
+  var folders = folderRows
+    .filter(function (f) { return used[cellText_(f.id)]; })
+    .sort(function (a, b) {
+      var order = folderOrder_(a) - folderOrder_(b);
+      if (order) return order;
+      return cellText_(a.created_at) < cellText_(b.created_at) ? -1 : 1;
     })
-    .sort(byDateDesc_('created_at'));
+    .map(function (f) { return { id: cellText_(f.id), name: cellText_(f.name) }; });
+  var own = findOwnUserRow_(email);
 
   member.public_notes = notes.length;
   member.me = email === user.email;
-  return { user: member, notes: notes };
+  return {
+    user: member,
+    notes: notes,
+    folders: folders,
+    general_folder: own ? cellText_(own.general_folder).trim() : ''
+  };
 }
 
 var PROFILE_NAME_MAX = 100;
@@ -234,7 +261,10 @@ function validateProfile_(payload) {
   if (bio.length > PROFILE_BIO_MAX) {
     throw apiError_('VALIDATION', 'Bio is longer than ' + PROFILE_BIO_MAX + ' characters');
   }
-  return { name: name, position: position, bio: bio };
+  var fields = { name: name, bio: bio };
+  // The site no longer edits the position; an omitted field leaves the sheet value alone.
+  if (payload.position !== undefined) fields.position = position;
+  return fields;
 }
 
 /**
