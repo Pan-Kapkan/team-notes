@@ -4,7 +4,7 @@
 //   # Heading            ## Subheading        ### Small subheading
 //   - Bullet item        1. Numbered item     - [ ] To do / - [x] Done
 //   > Quote              ---  (divider)       anything else: a paragraph
-// Inline: **bold**, *italic*, ++underline++, ~~strikethrough~~, `code`, [text](https://link),
+// Inline: **bold**, ^^semibold^^, *italic*, ++underline++, ~~strikethrough~~, `code`, [text](https://link),
 //         {red}coloured text{/} (colours: TEXT_COLORS), ![description](https://image).
 // A backslash escapes a markup character: \* \# \[ ...
 //
@@ -102,7 +102,8 @@ export function escapeInline(text) {
   return text
     .replace(/[\\*`[\]{]/g, '\\$&')
     .replace(/~~/g, '\\~\\~')
-    .replace(/\+\+/g, '\\+\\+');
+    .replace(/\+\+/g, '\\+\\+')
+    .replace(/\^\^/g, '\\^\\^');
 }
 
 export function safeHref(url) {
@@ -205,11 +206,11 @@ export function parseInline(s) {
       continue;
     }
 
-    if ((ch === '~' || ch === '+') && s[i + 1] === ch) {
+    if ((ch === '~' || ch === '+' || ch === '^') && s[i + 1] === ch) {
       const pair = ch + ch;
       const close = scan(s, i + 2, (j) => (s.startsWith(pair, j) ? j : undefined));
       if (close > i + 2) {
-        push({ t: ch === '~' ? 's' : 'u', c: parseInline(s.slice(i + 2, close)) });
+        push({ t: { '~': 's', '+': 'u', '^': 'semi' }[ch], c: parseInline(s.slice(i + 2, close)) });
         i = close + 2;
         continue;
       }
@@ -275,6 +276,11 @@ export function appendInline(parent, nodes) {
       const code = document.createElement('code');
       code.textContent = node.v;
       parent.append(code);
+    } else if (node.t === 'semi') {
+      const span = document.createElement('span');
+      span.dataset.weight = 'semi';
+      appendInline(span, node.c);
+      parent.append(span);
     } else if (node.t === 'color') {
       const span = document.createElement('span');
       span.dataset.color = node.color;
@@ -332,9 +338,11 @@ export function inlineFromDom(node) {
       if (src) out += `![${alt}](${src})`;
       return;
     }
-    if (tag === 'SPAN' && TEXT_COLORS.includes(child.dataset.color)) {
-      const text = inner();
-      out += text.trim() ? `{${child.dataset.color}}${text}{/}` : text;
+    if (tag === 'SPAN' && (TEXT_COLORS.includes(child.dataset.color) || child.dataset.weight === 'semi')) {
+      let text = inner();
+      if (child.dataset.weight === 'semi') text = wrap('^^', text);
+      if (TEXT_COLORS.includes(child.dataset.color) && text.trim()) text = `{${child.dataset.color}}${text}{/}`;
+      out += text;
       return;
     }
     if (tag === 'A') {

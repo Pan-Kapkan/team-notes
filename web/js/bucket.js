@@ -1,10 +1,12 @@
 // «Відро»: water gathers under the top bar on the right, now and then a drop falls into a
 // grey bucket in the bottom-right corner. Clicking the bucket opens a mini game: catch the
-// drops with the bucket (9 positions, arrow keys); one drop on the floor ends the game.
+// drops with the bucket (7 positions, arrow keys); one drop on the floor ends the game.
 // Records go through the hooks (listScores / submitScore), the rest runs in the browser.
 
 const GAME = 'bucket';
-const COLUMNS = 9;
+const COLUMNS = 7;
+const SPOTS = 7; // places along the ceiling where drops form
+const START_INTERVAL = 1650; // ms between drops at the start
 const MIN_SIDE = 110; // px of free space right of the page column for the water and bucket
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -15,7 +17,7 @@ let hooks = {
   errorText: (e) => String(e),
 };
 
-let ambient = null; // { layer, film, bulge, bucket, timer, visible }
+let ambient = null; // the water and bucket at the right
 let game = null;
 
 const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -51,21 +53,28 @@ export function initBucket(options) {
   hooks = { ...hooks, ...options };
   const layer = el('div', 'rain-layer');
   layer.hidden = true;
-  const film = el('div', 'rain-film');
-  const bulge = el('div', 'rain-bulge');
-  const small1 = el('div', 'rain-bulge small');
-  const small2 = el('div', 'rain-bulge small two');
-  film.append(bulge, small1, small2);
+  const canvas = el('canvas', 'rain-canvas');
   const bucket = el('button', 'rain-bucket');
   bucket.type = 'button';
   bucket.title = 'Відро. Натисніть, щоб зіграти: ловіть краплі';
   bucket.setAttribute('aria-label', 'Мінігра «Відро»: ловіть краплі');
   bucket.append(bucketSvg('bucket-svg'));
   bucket.addEventListener('click', openGame);
-  layer.append(film, bucket);
+  layer.append(canvas, bucket);
   document.body.append(layer);
-  ambient = { layer, film, bulge, small: [small1, small2], bucket, timer: null, visible: false };
+  ambient = {
+    layer, canvas, bucket, visible: false, raf: 0, last: 0, w: 0, h: 0, dpr: 1,
+    point: -1, phase: 'rest', phaseT: 0, growFor: 4, restFor: 1.5, amp: 0, recoil: 0,
+    drop: null, splashes: [], seeds: Array.from({ length: SPOTS }, () => Math.random() * Math.PI * 2),
+  };
   window.addEventListener('resize', () => { layoutAmbient(); if (game) layoutGame(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) layoutAmbient(); });
+  // The top bar can change height (fonts, avatar): the layer follows it, the canvas follows the layer.
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      if (!layer.hidden && Math.abs(layer.clientHeight - ambient.h) > 0.5) layoutAmbient();
+    }).observe(layer);
+  }
 }
 
 // Shown on the main screen only (after sign-in).
@@ -76,66 +85,231 @@ export function setBucketVisible(visible) {
   if (!visible) closeGame();
 }
 
-function sideBox() {
-  const column = document.querySelector('main.container');
-  const topbar = document.getElementById('topbar');
-  if (!column) return null;
-  const right = column.getBoundingClientRect().right;
-  const top = topbar ? topbar.getBoundingClientRect().bottom : 0;
-  const width = window.innerWidth - right;
-  return { left: right, top, width, height: window.innerHeight - top };
-}
-
+// The water and the bucket are fixed to the window: the layer starts right under the top bar
+// (CSS: top = --topbar-h) and fills the free space right of the page column.
 function layoutAmbient() {
-  const box = sideBox();
-  const show = ambient.visible && box && box.width >= MIN_SIDE;
-  ambient.layer.hidden = !show;
-  clearTimeout(ambient.timer);
+  const a = ambient;
+  const column = document.querySelector('main.container');
+  const left = column ? column.getBoundingClientRect().right : window.innerWidth;
+  const width = window.innerWidth - left;
+  const show = a.visible && Boolean(column) && width >= MIN_SIDE;
+  a.layer.hidden = !show;
+  cancelAnimationFrame(a.raf);
+  a.raf = 0;
   if (!show) return;
-  Object.assign(ambient.layer.style, {
-    left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px`,
+  a.layer.style.left = `${left}px`;
+  const dpr = window.devicePixelRatio || 1;
+  a.w = width;
+  a.h = a.layer.clientHeight;
+  a.dpr = dpr;
+  a.canvas.width = Math.round(a.w * dpr);
+  a.canvas.height = Math.round(a.h * dpr);
+  a.canvas.style.width = `${a.w}px`;
+  a.canvas.style.height = `${a.h}px`;
+  if (a.point < 0) a.point = Math.floor(Math.random() * SPOTS);
+  moveBucketTo(spotX(a.point), true);
+  a.last = performance.now();
+  if (reduceMotion()) drawAmbient(a.last / 1000);
+  else a.raf = requestAnimationFrame(ambientFrame);
+}
+
+// Seven places along the ceiling where water can gather.
+function spotX(i) {
+  const pad = 26;
+  return pad + (i + 0.5) * ((ambient.w - pad * 2) / SPOTS);
+}
+
+function moveBucketTo(x, instant) {
+  const { bucket } = ambient;
+  if (instant) bucket.style.transition = 'none';
+  bucket.style.left = `${Math.round(x - bucket.offsetWidth / 2)}px`;
+  if (instant) {
+    void bucket.offsetWidth;
+    bucket.style.transition = '';
+  }
+}
+
+function bucketMouthY() {
+  const { bucket } = ambient;
+  return ambient.h - (bucket.offsetHeight + 14) + bucket.offsetHeight * 0.3;
+}
+
+function nextPoint() {
+  const a = ambient;
+  let p = Math.floor(Math.random() * (SPOTS - 1));
+  if (p >= a.point) p += 1;
+  a.point = p;
+  a.phase = 'grow';
+  a.phaseT = 0;
+  a.growFor = 3.5 + Math.random() * 2.5;
+  moveBucketTo(spotX(p));
+}
+
+function ambientFrame(now) {
+  const a = ambient;
+  a.raf = 0;
+  if (!a || a.layer.hidden) return;
+  // About 30 frames a second is smooth enough for slow water and saves the battery.
+  if (now - a.last >= 30) {
+    const dt = Math.min(0.1, (now - a.last) / 1000);
+    a.last = now;
+    if (!game) stepAmbient(dt);
+    drawAmbient(now / 1000);
+  }
+  a.raf = requestAnimationFrame(ambientFrame);
+}
+
+function stepAmbient(dt) {
+  const a = ambient;
+  a.phaseT += dt;
+  if (a.phase === 'rest') {
+    a.amp = Math.max(0, a.amp - dt * 4);
+    if (a.phaseT >= a.restFor) nextPoint();
+  } else if (a.phase === 'grow') {
+    const p = Math.min(1, a.phaseT / a.growFor);
+    a.amp = p * p * (3 - 2 * p); // slow start, slow finish: the water gathers
+    if (p >= 1) {
+      // The drop lets go; the water above springs back like jelly.
+      const r = dropRadius(1);
+      a.drop = { x: spotX(a.point), y: hangY(1) + r * 0.2, v: 0, r };
+      a.phase = 'recoil';
+      a.phaseT = 0;
+    }
+  } else if (a.phase === 'recoil') {
+    a.amp = 0;
+    a.recoil = Math.exp(-3.2 * a.phaseT) * Math.cos(13 * a.phaseT);
+    if (a.phaseT > 1.6) {
+      a.recoil = 0;
+      a.phase = 'rest';
+      a.phaseT = 0;
+      a.restFor = 0.8 + Math.random() * 2.2;
+    }
+  }
+  if (a.drop) {
+    const d = a.drop;
+    d.v += 1500 * dt; // gravity, px/s²
+    d.y += d.v * dt;
+    if (d.y + d.r >= bucketMouthY()) {
+      a.splashes.push({ x: d.x, y: bucketMouthY(), t: 0 });
+      a.drop = null;
+      a.bucket.classList.remove('splash');
+      void a.bucket.offsetWidth; // restart the ripple animation
+      a.bucket.classList.add('splash');
+    }
+  }
+  a.splashes.forEach((sp) => { sp.t += dt; });
+  a.splashes = a.splashes.filter((sp) => sp.t < 0.45);
+}
+
+const BASE = 9; // thickness of the water under the ceiling, px
+
+function dropRadius(p) {
+  return 2 + p * 4.5;
+}
+
+function hangY(p) {
+  return BASE + 3 + p * 12;
+}
+
+// Bottom edge of the water at x: slow waves, small sags at the seven spots, the growing drop.
+function surface(x, t) {
+  const a = ambient;
+  let y = BASE + 1.6 * Math.sin(x * 0.03 + t * 0.5) + 1.1 * Math.sin(x * 0.071 - t * 0.75 + 1.3)
+    + 0.6 * Math.sin(x * 0.15 + t * 1.05);
+  for (let i = 0; i < SPOTS; i++) {
+    const dx = x - spotX(i);
+    const sag = 2.2 + 1.3 * Math.sin(t * 0.6 + a.seeds[i]);
+    y += sag * Math.exp(-(dx * dx) / 220);
+  }
+  if (a.point >= 0) {
+    const dx = x - spotX(a.point);
+    if (a.phase === 'grow' || a.phase === 'rest') {
+      const width = 14 - 7 * a.amp;
+      y += (hangY(a.amp) - BASE - 3) * Math.exp(-(dx * dx) / (2 * width * width));
+    } else if (a.phase === 'recoil') {
+      y += 7 * a.recoil * Math.exp(-(dx * dx) / 90);
+    }
+  }
+  return Math.max(1.5, y);
+}
+
+function drawAmbient(t) {
+  const a = ambient;
+  const ctx = a.canvas.getContext('2d');
+  ctx.setTransform(a.dpr, 0, 0, a.dpr, 0, 0);
+  ctx.clearRect(0, 0, a.w, a.h);
+  const water = cssVar('--c-blue', '#79a8ff');
+
+  // The water mass.
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  for (let x = 0; x <= a.w; x += 2) ctx.lineTo(x, surface(x, t));
+  ctx.lineTo(a.w, 0);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(0, 0, 0, 30);
+  grad.addColorStop(0, withAlpha(water, 0.45));
+  grad.addColorStop(1, withAlpha(water, 0.85));
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // The drop gathering at the chosen spot hangs from the water.
+  if (a.phase === 'grow' && a.amp > 0.05) {
+    const r = dropRadius(a.amp);
+    ctx.fillStyle = withAlpha(water, 0.85);
+    ctx.beginPath();
+    ctx.ellipse(spotX(a.point), hangY(a.amp), r * 0.95, r * (1 + a.amp * 0.15), 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // A soft highlight along the surface.
+  ctx.beginPath();
+  for (let x = 0; x <= a.w; x += 3) {
+    const y = surface(x, t) - 1.6;
+    if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  // The falling drop stretches as it speeds up.
+  if (a.drop) {
+    const d = a.drop;
+    const stretch = 1 + Math.min(0.6, d.v / 1600);
+    ctx.fillStyle = withAlpha(water, 0.9);
+    drawDrop(ctx, d.x, d.y, d.r / Math.sqrt(stretch), stretch);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.beginPath();
+    ctx.arc(d.x - d.r * 0.3, d.y - d.r * 0.1, d.r * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Splashes at the bucket.
+  a.splashes.forEach((sp) => {
+    const p = sp.t / 0.45;
+    ctx.fillStyle = withAlpha(water, 0.85 * (1 - p));
+    [-1, 1].forEach((side) => {
+      const x = sp.x + side * (4 + p * 10);
+      const y = sp.y - 14 * p + 22 * p * p;
+      ctx.beginPath();
+      ctx.arc(x, y, 1.6 * (1 - p * 0.5), 0, Math.PI * 2);
+      ctx.fill();
+    });
   });
-  if (!reduceMotion()) scheduleDrip(1500 + Math.random() * 2000);
 }
 
-// The big bulge grows for a few seconds, then lets go of a drop that falls into the bucket.
-function scheduleDrip(delay) {
-  clearTimeout(ambient.timer);
-  ambient.timer = setTimeout(drip, delay);
-}
-
-function drip() {
-  if (ambient.layer.hidden || game) return scheduleDrip(4000);
-  const { bulge, bucket, layer } = ambient;
-  const grow = 3200;
-  bulge.getAnimations().forEach((a) => a.cancel());
-  bulge.animate([
-    { transform: 'translateX(-50%) scale(0.25, 0.2)' },
-    { transform: 'translateX(-50%) scale(0.85, 0.8)', offset: 0.75 },
-    { transform: 'translateX(-50%) scale(1, 1.35)' },
-  ], { duration: grow, easing: 'ease-in', fill: 'forwards' });
-  ambient.timer = setTimeout(() => {
-    bulge.animate([
-      { transform: 'translateX(-50%) scale(1, 1.35)' },
-      { transform: 'translateX(-50%) scale(0.3, 0.25)' },
-    ], { duration: 260, easing: 'ease-out', fill: 'forwards' });
-    const drop = el('div', 'rain-drop');
-    layer.append(drop);
-    const fromY = 10;
-    const bucketTop = bucket.offsetTop + bucket.offsetHeight * 0.3;
-    const distance = Math.max(40, bucketTop - fromY);
-    const fall = drop.animate([
-      { transform: `translate(-50%, ${fromY}px) scale(0.8, 1.1)` },
-      { transform: `translate(-50%, ${distance}px) scale(0.85, 1.35)` },
-    ], { duration: Math.min(1400, 300 + Math.sqrt(distance) * 32), easing: 'cubic-bezier(.55,0,1,.45)' });
-    fall.onfinish = () => {
-      drop.remove();
-      bucket.classList.remove('splash');
-      void bucket.offsetWidth; // restart the ripple animation
-      bucket.classList.add('splash');
-    };
-    scheduleDrip(4000 + Math.random() * 5000);
-  }, grow);
+// '#79a8ff' or 'rgb(…)' with the given alpha.
+function withAlpha(color, alpha) {
+  const hex = color.match(/^#([0-9a-f]{6})$/i);
+  if (hex) {
+    const n = parseInt(hex[1], 16);
+    return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+  }
+  const rgb = color.match(/^rgba?\(([^)]+)\)$/);
+  if (rgb) {
+    const [r, g, b] = rgb[1].split(',').map((v) => v.trim());
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return color;
 }
 
 // ---------- Game ----------
@@ -154,7 +328,8 @@ function openGame() {
   close.title = 'Закрити (Esc)';
   close.setAttribute('aria-label', 'Закрити гру');
   close.addEventListener('click', closeGame);
-  field.append(canvas, message, close);
+  const title = el('div', 'bg-title', 'Врятуй FRACTAL HUB!');
+  field.append(canvas, title, message, close);
 
   const panel = el('div', 'bg-panel');
   const scoreBox = el('div', 'bg-score');
@@ -174,7 +349,7 @@ function openGame() {
   game = {
     overlay, field, canvas, message, panel, scoreValue, levelValue, board, boardNote,
     state: 'idle', bucket: Math.floor(COLUMNS / 2), drops: [], splashes: [],
-    score: 0, elapsed: 0, spawnIn: 0, interval: 1100, raf: 0, last: 0, best: 0, focusBefore: document.activeElement,
+    score: 0, elapsed: 0, spawnIn: 0, interval: START_INTERVAL, raf: 0, last: 0, best: 0, focusBefore: document.activeElement,
   };
   layoutGame();
   requestAnimationFrame(() => overlay.classList.add('open'));
@@ -229,11 +404,12 @@ function showMessage(kind, extra = {}) {
   box.replaceChildren();
   box.hidden = false;
   if (kind === 'start') {
-    box.append(el('h2', '', 'Відро'),
-      el('p', '', 'Ловіть краплі відром. Рухайте його стрілками ← → (на телефоні — торкайтесь лівої чи правої половини).'),
-      el('p', 'muted', 'Одна крапля на підлозі — і гра закінчена. Що довше тримаєтесь, то швидше ростуть очки.'));
+    box.append(el('h2', '', 'Задача від Сантьяго'),
+      el('p', '', 'Стеля почала трошки підтікати, тому треба підсапортити і не дати воді захопити FRACTAL HUB.'),
+      el('p', 'muted', 'Одна крапля на підлозі — і ніхто до нас не прийде. Що довше тримаєтесь, то швидше ростуть очки (кажуть, що коли рахунок досягне 10 000 очок, може з’явитись перший лід).'));
   } else {
-    box.append(el('h2', '', 'Крапля на підлозі!'), el('p', 'bg-final', `Рахунок: ${extra.score}`));
+    box.append(el('h2', '', 'Підвели Сантьяго'), el('p', 'bg-sub', 'Знову ніхто не прийде('),
+      el('p', 'bg-final', `Рахунок: ${extra.score}`));
     if (extra.record) box.append(el('p', 'bg-record', 'Новий особистий рекорд!'));
   }
   const start = el('button', 'btn', kind === 'start' ? 'Почати' : 'Ще раз');
@@ -244,14 +420,14 @@ function showMessage(kind, extra = {}) {
   close.addEventListener('click', closeGame);
   const actions = el('div', 'actions');
   actions.append(start, close);
-  box.append(actions, el('p', 'bg-hint muted', 'Пробіл — почати, Esc — вийти'));
+  box.append(actions, el('p', 'bg-hint muted', '← → — рухати відро, пробіл — почати, Esc — вийти'));
   setTimeout(() => start.focus(), 0);
 }
 
 function startGame() {
   if (!game) return;
   Object.assign(game, {
-    state: 'play', drops: [], splashes: [], score: 0, elapsed: 0, spawnIn: 600, interval: 1100,
+    state: 'play', drops: [], splashes: [], score: 0, elapsed: 0, spawnIn: 600, interval: START_INTERVAL,
     bucket: Math.floor(COLUMNS / 2), last: performance.now(),
   });
   game.message.hidden = true;
@@ -371,12 +547,14 @@ function draw() {
   drawBucket(ctx, colX(game.bucket), h - 4, b.w, b.h);
 }
 
-function drawDrop(ctx, x, y, r) {
+// A tear-shaped drop; `stretch` > 1 makes it longer (a fast drop).
+function drawDrop(ctx, x, y, r, stretch = 1) {
+  const top = r * 2.2 * stretch;
   ctx.beginPath();
-  ctx.moveTo(x, y - r * 2.2);
-  ctx.bezierCurveTo(x + r * 0.4, y - r * 1.2, x + r, y - r * 0.4, x + r, y + r * 0.2);
+  ctx.moveTo(x, y - top);
+  ctx.bezierCurveTo(x + r * 0.4, y - top * 0.55, x + r, y - r * 0.4, x + r, y + r * 0.2);
   ctx.arc(x, y + r * 0.2, r, 0, Math.PI);
-  ctx.bezierCurveTo(x - r, y - r * 0.4, x - r * 0.4, y - r * 1.2, x, y - r * 2.2);
+  ctx.bezierCurveTo(x - r, y - r * 0.4, x - r * 0.4, y - top * 0.55, x, y - top);
   ctx.fill();
 }
 
