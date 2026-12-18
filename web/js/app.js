@@ -142,7 +142,7 @@ function showHome(user) {
   state.folders = null;
   state.team = null;
   setUserBox(user);
-  $('welcome-title').textContent = `Привіт, ${user.name}!`;
+  $('welcome-title').textContent = greetingText(user);
   showScreen('home');
   closeEditor();
   openRoute(routeFromHash());
@@ -205,11 +205,17 @@ function handleSignOut() {
 
 // ---------- Tabs ----------
 
-// Routes: #my/<id> (own notes; everyone has their own link), #team, #team/<id> (a member's profile).
+// Routes: #<id> (own notes; everyone has their own link), #team, #team/<id> (a member's profile).
 // <id> is the member's public id; old links with an email still work. A colleague who opens
-// someone's #my/<id> link sees that person's profile. Plain #my and old #feed links open own notes.
+// someone's #<id> link sees that person's profile. Old #my/<id> links open the same as #<id>
+// (and the address is rewritten); plain #my and old #feed links open own notes.
+const PUBLIC_ID = /^[A-Za-z0-9_-]{12}$/;
+
 function routeFromHash() {
   const [name, ...rest] = location.hash.replace('#', '').split('/');
+  if (PUBLIC_ID.test(name) && !rest.length) {
+    return isMe(name) ? { tab: 'my', email: null } : { tab: 'team', email: name };
+  }
   if (!TABS.includes(name)) return { tab: 'my', email: null };
   let key = null;
   if (rest.length) {
@@ -232,7 +238,7 @@ function isMe(key) {
 }
 
 function routeHash(tab, email) {
-  if (tab === 'my') return state.user && state.user.id ? `#my/${state.user.id}` : '#my';
+  if (tab === 'my') return state.user && state.user.id ? `#${state.user.id}` : '#my';
   return email ? `#${tab}/${encodeURIComponent(email)}` : `#${tab}`;
 }
 
@@ -709,10 +715,6 @@ function avatar(member, size = '') {
   return img;
 }
 
-function roleText(role) {
-  return role === 'admin' ? 'Адміністратор' : 'Учасник';
-}
-
 
 function renderMember(member) {
   // Your own entry opens your profile as colleagues see it.
@@ -857,10 +859,16 @@ const AVATAR_FILE_MAX = 15 * 1024 * 1024;
 // undefined = photo unchanged, a data URL = new photo, '' = reset to the Google photo.
 let avatarDraft;
 
+// The heading above "My notes": the user's own phrase or the default greeting.
+function greetingText(user) {
+  return (user.greeting || '').trim() || `Привіт, ${user.name}!`;
+}
+
 function profileFormValues() {
   return {
     name: $('profile-name').value,
     bio: $('profile-bio').value,
+    greeting: $('profile-greeting').value,
     avatar: avatarDraft,
   };
 }
@@ -937,7 +945,8 @@ function openProfileDialog() {
   renderAvatarPreview();
   $('profile-name').value = user.name || '';
   $('profile-bio').value = user.bio || '';
-  $('profile-readonly').textContent = `${user.email} · ${roleText(user.role)}`;
+  $('profile-greeting').value = user.greeting || '';
+  $('profile-greeting').placeholder = `Привіт, ${user.name}!`;
   $('profile-form').dataset.initial = JSON.stringify(profileFormValues());
   setStatus($('profile-form-status'), '');
   setProfileFormBusy(false);
@@ -969,6 +978,7 @@ async function submitProfile(event) {
   const values = profileFormValues();
   const name = values.name.trim().replace(/\s+/g, ' ');
   const bio = values.bio.trim();
+  const greeting = values.greeting.trim().replace(/\s+/g, ' ');
   const status = $('profile-form-status');
 
   if (!name) return setStatus(status, 'Вкажіть ім’я.', 'error');
@@ -980,16 +990,17 @@ async function submitProfile(event) {
   setProfileFormBusy(true);
   setStatus(status, 'Зберігаю…');
   try {
-    const payload = { name, bio };
+    const payload = { name, bio, greeting };
     if (values.avatar !== undefined) payload.avatar = values.avatar;
     const user = await updateProfile(payload);
     setProfileFormBusy(false);
     $('profile-dialog').close();
     state.user = {
       ...state.user, name: user.name, bio: user.bio, avatar: user.avatar,
+      greeting: user.greeting !== undefined ? user.greeting : greeting,
     };
     setUserBox(state.user);
-    $('welcome-title').textContent = `Привіт, ${user.name}!`;
+    $('welcome-title').textContent = greetingText(state.user);
     state.team = null;
     if (state.profile && state.profile.user.email === user.email) {
       state.profile = { ...state.profile, user };

@@ -174,7 +174,7 @@ body {
 .loading { color: var(--muted); margin: 0; }
 
 /* Stage 2: notes and team feed */
-.welcome { margin: 0 0 1rem; font-size: 1.1rem; font-weight: 600; }
+.welcome { margin: -0.5rem 0 0.6rem; font-size: 1.1rem; font-weight: 600; }
 
 .tabs {
   display: flex;
@@ -373,7 +373,6 @@ a.member:hover, a.member:focus-visible {
 }
 .dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
 .dialog h2 { margin-top: 0; font-size: 1.15rem; }
-.readonly-facts p { margin: 0; overflow-wrap: anywhere; }
 .profile-position { margin: 0 0 0.35rem; font-weight: 500; }
 .profile-bio { margin: 0.15rem 0 0; font-size: 0.9em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .profile-actions { margin-top: 0.75rem; }
@@ -640,14 +639,14 @@ body.is-dragging { user-select: none; cursor: grabbing; }
   position: sticky;
   top: var(--topbar-h);
   z-index: 20;
-  margin: 0 -1rem 0.75rem;
+  margin: 0 -1rem 0.35rem;
   padding: 0 1rem;
   background: var(--bg);
   /* Paint the background across the whole width, so the ⋮⋮ handles left of the cards hide under it too */
   box-shadow: 0 0 0 100vmax var(--bg);
   clip-path: inset(0 -100vmax);
 }
-.sticky-bar .toolbar { align-items: center; margin: 0; padding: 0.65rem 0; }
+.sticky-bar .toolbar { align-items: center; margin: 0; padding: 0.65rem 0 0.5rem; }
 .editor { scroll-margin-top: calc(var(--topbar-h) + var(--mybar-h) + 0.5rem); }
 
 .folders-row {
@@ -722,7 +721,7 @@ body.is-dragging { user-select: none; cursor: grabbing; }
   .user-chip .user-name-text { display: none; }
   .user-chip { padding: 0.2rem; }
   .welcome { margin-bottom: 0.5rem; }
-  .sticky-bar { margin: 0 -0.75rem 0.75rem; padding: 0 0.75rem; }
+  .sticky-bar { margin: 0 -0.75rem 0.35rem; padding: 0 0.75rem; }
 }
 @media (max-width: 380px) {
   #btn-signout { padding: 0.45rem 0.7rem; }
@@ -881,19 +880,15 @@ body[data-tab="team"] main.container { padding-top: 0.6rem; }
 .rain-layer[hidden] { display: none; }
 .rain-canvas { position: absolute; inset: 0; display: block; }
 .rain-bucket {
-  position: absolute; right: 16px; bottom: 14px; width: 56px; height: 54px; padding: 0; border: 0;
+  position: absolute; right: 58px; bottom: 39px; width: 56px; height: 56px; padding: 0; border: 0;
   background: none; cursor: pointer; pointer-events: auto; color: var(--muted);
   transition: transform 0.15s;
 }
 .rain-bucket:hover { transform: translateY(-2px) scale(1.05); color: var(--text); }
 .rain-bucket:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
 .bucket-svg { width: 100%; height: 100%; overflow: visible; }
-.bk-handle { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
-.bk-body { fill: color-mix(in srgb, currentColor 55%, var(--bg)); }
-.bk-rim { fill: color-mix(in srgb, currentColor 75%, var(--bg)); }
-.bk-water { fill: color-mix(in srgb, var(--c-blue) 70%, transparent); }
-.bk-band { stroke: color-mix(in srgb, currentColor 35%, var(--bg)); stroke-width: 1.5; }
-.rain-bucket.splash .bk-water { animation: bucket-splash 0.6s ease-out; transform-origin: 32px 19px; }
+.bk-water { fill: var(--c-blue); }
+.rain-bucket.splash .bk-water { animation: bucket-splash 0.6s ease-out; transform-origin: 32px 17px; }
 @keyframes bucket-splash {
   0% { transform: scale(1, 1); }
   30% { transform: scale(1.12, 2.2); }
@@ -930,8 +925,8 @@ body[data-tab="team"] main.container { padding-top: 0.6rem; }
 .bg-final { font-size: 1.3rem; font-weight: 700; }
 .bg-sub { font-size: 0.95rem; color: var(--muted); }
 .bg-title {
-  position: absolute; top: 0.9rem; left: 3rem; right: 3rem; text-align: center; pointer-events: none;
-  font-weight: 700; font-size: 1.15rem; letter-spacing: 0.02em; color: var(--text);
+  position: absolute; top: 1.85rem; left: 3rem; right: 3rem; text-align: center; pointer-events: none;
+  font-weight: 700; font-size: 1.725rem; letter-spacing: 0.02em; color: var(--text);
 }
 .bg-record { color: var(--ok); font-weight: 600; }
 .bg-hint { font-size: 0.8rem; margin-top: 0.75rem !important; }

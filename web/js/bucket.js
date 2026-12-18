@@ -36,15 +36,27 @@ function svg(tag, attrs = {}) {
 }
 
 // A grey bucket drawn with SVG (also used in the game, scaled).
+// The bucket («Е»): two tones of zinc, one band, a highlight, a slightly tilted handle.
+// Shapes in a 60×60 box (x 2…62, y -1…59); used by the SVG on the page and the game canvas.
+const BK = {
+  handle: 'M12 18 Q16 2 36 4 Q50 6 52 18',
+  body: 'M10 17 H54 L49 54 Q48.6 57 45.6 57 H18.4 Q15.4 57 15 54 Z',
+  light: 'M10 17 H32 V57 H18.4 Q15.4 57 15 54 Z',
+  band: 'M12.4 36 H51.6',
+  shine: 'M18.5 21 L21 53',
+};
+const BK_COLORS = { handle: '#8a95a2', body: '#a7b2be', light: '#c3ccd5', band: '#8a95a2', shine: '#eef2f6', rim: '#d3dbe2' };
+
 function bucketSvg(className) {
-  const s = svg('svg', { viewBox: '0 0 64 60', class: className, 'aria-hidden': 'true' });
+  const s = svg('svg', { viewBox: '2 -1 60 60', class: className, 'aria-hidden': 'true' });
   s.append(
-    svg('path', { d: 'M14 18 Q32 -6 50 18', class: 'bk-handle' }),
-    svg('path', { d: 'M8 18 H56 L50 56 Q50 58 48 58 H16 Q14 58 14 56 Z', class: 'bk-body' }),
-    svg('ellipse', { cx: 32, cy: 18, rx: 24, ry: 5, class: 'bk-rim' }),
-    svg('ellipse', { cx: 32, cy: 19, rx: 20, ry: 3, class: 'bk-water' }),
-    svg('path', { d: 'M12 30 H52', class: 'bk-band' }),
-    svg('path', { d: 'M13.6 46 H50.4', class: 'bk-band' }),
+    svg('path', { d: BK.handle, fill: 'none', stroke: BK_COLORS.handle, 'stroke-width': 2, 'stroke-linecap': 'round' }),
+    svg('path', { d: BK.body, fill: BK_COLORS.body }),
+    svg('path', { d: BK.light, fill: BK_COLORS.light }),
+    svg('path', { d: BK.band, stroke: BK_COLORS.band, 'stroke-width': 1.5 }),
+    svg('path', { d: BK.shine, stroke: BK_COLORS.shine, 'stroke-width': 3.2, 'stroke-linecap': 'round', opacity: 0.9 }),
+    svg('ellipse', { cx: 32, cy: 17, rx: 23, ry: 4.2, fill: BK_COLORS.rim }),
+    svg('ellipse', { cx: 32, cy: 17, rx: 19, ry: 3.2, class: 'bk-water' }),
   );
   return s;
 }
@@ -56,8 +68,8 @@ export function initBucket(options) {
   const canvas = el('canvas', 'rain-canvas');
   const bucket = el('button', 'rain-bucket');
   bucket.type = 'button';
-  bucket.title = 'Відро. Натисніть, щоб зіграти: ловіть краплі';
-  bucket.setAttribute('aria-label', 'Мінігра «Відро»: ловіть краплі');
+  bucket.title = 'Допомогти Сантьяго';
+  bucket.setAttribute('aria-label', 'Допомогти Сантьяго: мінігра «Відро»');
   bucket.append(bucketSvg('bucket-svg'));
   bucket.addEventListener('click', openGame);
   layer.append(canvas, bucket);
@@ -127,11 +139,12 @@ function spotX(i) {
 
 function bucketMouthY() {
   const { bucket } = ambient;
-  return ambient.h - (bucket.offsetHeight + 14) + bucket.offsetHeight * 0.3;
+  return bucket.offsetTop + bucket.offsetHeight * 0.3;
 }
 
 function floorY() {
-  return ambient.h - 14;
+  const { bucket } = ambient;
+  return bucket.offsetTop + bucket.offsetHeight * 0.96;
 }
 
 function nextPoint() {
@@ -214,7 +227,7 @@ function dropRadius(p) {
 
 // The drop starts forming inside the water, a little above its lower edge.
 function hangY(p) {
-  return BASE - 2.5 + p * 9;
+  return BASE - 4 + p * 10.5;
 }
 
 // Bottom edge of the water at x: slow waves, small sags at the seven spots, the growing drop.
@@ -406,9 +419,10 @@ function showMessage(kind, extra = {}) {
   if (kind === 'start') {
     box.append(el('h2', '', 'Задача від Сантьяго'),
       el('p', '', 'Стеля почала трошки підтікати, тому треба підсапортити і не дати воді захопити FRACTAL HUB.'),
-      el('p', 'muted', 'Одна крапля на підлозі — і ніхто до нас не прийде. Що довше тримаєтесь, то швидше ростуть очки (кажуть, що коли рахунок досягне 10 000 очок, може з’явитись перший лід).'));
+      el('p', 'muted', 'Одна крапля на підлозі — і ніхто до нас не прийде'),
+      el('p', 'muted', '(кажуть, що коли рахунок досягне 10 000 очок, може з’явитись перший лід)'));
   } else {
-    box.append(el('h2', '', 'Ми підвели Сантьяго('), el('p', 'bg-sub', 'Знову ніхто не прийде 😢'),
+    box.append(el('h2', '', 'Ми підвели Сантьяго('), el('p', 'bg-sub', 'Знову ніхто не прийде'),
       el('p', 'bg-final', `Рахунок: ${extra.score}`));
     if (extra.record) box.append(el('p', 'bg-record', 'Новий особистий рекорд!'));
   }
@@ -519,12 +533,10 @@ function draw() {
   // Column guides and the floor.
   ctx.strokeStyle = line;
   ctx.lineWidth = 1;
-  ctx.setLineDash([2, 6]);
   for (let i = 1; i < COLUMNS; i++) {
     const x = Math.round(i * (w / COLUMNS)) + 0.5;
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
   }
-  ctx.setLineDash([]);
   ctx.fillStyle = line;
   ctx.fillRect(0, h - 4, w, 4);
   // Drops (tear shapes).
@@ -544,7 +556,7 @@ function draw() {
   }
   // The bucket.
   const b = bucketSize();
-  drawBucket(ctx, colX(game.bucket), h - 4, b.w, b.h);
+  drawBucket(ctx, colX(game.bucket), h - 4, b.w);
 }
 
 // A tear-shaped drop; `stretch` > 1 makes it longer (a fast drop).
@@ -558,29 +570,36 @@ function drawDrop(ctx, x, y, r, stretch = 1) {
   ctx.fill();
 }
 
-function drawBucket(ctx, cx, bottom, w, h) {
-  const top = bottom - h;
-  const grey = cssVar('--muted', '#9aa2ae');
-  ctx.fillStyle = grey;
-  ctx.strokeStyle = grey;
+// The same bucket as on the page, scaled to width w; its bottom edge sits at `bottom`.
+function drawBucket(ctx, cx, bottom, w) {
+  const k = w / 46; // the body is 46 units wide at the rim
+  ctx.save();
+  ctx.translate(cx - 32 * k, bottom - 57 * k);
+  ctx.scale(k, k);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = BK_COLORS.handle;
   ctx.lineWidth = 2;
-  ctx.beginPath(); // handle
-  ctx.moveTo(cx - w * 0.3, top + h * 0.15);
-  ctx.quadraticCurveTo(cx, top - h * 0.35, cx + w * 0.3, top + h * 0.15);
-  ctx.stroke();
-  ctx.globalAlpha = 0.85;
-  ctx.beginPath(); // body
-  ctx.moveTo(cx - w / 2, top + h * 0.15);
-  ctx.lineTo(cx + w / 2, top + h * 0.15);
-  ctx.lineTo(cx + w * 0.38, bottom);
-  ctx.lineTo(cx - w * 0.38, bottom);
-  ctx.closePath();
-  ctx.fill();
+  ctx.stroke(new Path2D(BK.handle));
+  ctx.fillStyle = BK_COLORS.body;
+  ctx.fill(new Path2D(BK.body));
+  ctx.fillStyle = BK_COLORS.light;
+  ctx.fill(new Path2D(BK.light));
+  ctx.lineWidth = 1.5;
+  ctx.stroke(new Path2D(BK.band));
+  ctx.globalAlpha = 0.9;
+  ctx.strokeStyle = BK_COLORS.shine;
+  ctx.lineWidth = 3.2;
+  ctx.stroke(new Path2D(BK.shine));
   ctx.globalAlpha = 1;
-  ctx.fillStyle = cssVar('--c-blue', '#79a8ff');
-  ctx.beginPath(); // water in it
-  ctx.ellipse(cx, top + h * 0.17, w * 0.42, h * 0.06, 0, 0, Math.PI * 2);
+  ctx.fillStyle = BK_COLORS.rim;
+  ctx.beginPath();
+  ctx.ellipse(32, 17, 23, 4.2, 0, 0, Math.PI * 2);
   ctx.fill();
+  ctx.fillStyle = cssVar('--c-blue', '#79a8ff');
+  ctx.beginPath();
+  ctx.ellipse(32, 17, 19, 3.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 function move(delta) {
