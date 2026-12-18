@@ -2,13 +2,14 @@
 import {
   me, listMyNotes, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote, setNoteDeadline, setNoteColor,
   listFolders, saveFolder, deleteFolder, reorderFolders, setGeneralFolderName, listNoteVersions,
-  listTeam, getProfile, updateProfile,
+  listTeam, getProfile, updateProfile, listScores, submitScore,
   ApiError,
 } from './api.js';
 import { renderRich, toggleTodo } from './rich.js';
 import { createRichEditor } from './editor.js';
 import { icon } from './icons.js';
 import { initMargins, showMargins, hideMargins } from './margins.js';
+import { initBucket, setBucketVisible } from './bucket.js';
 import { initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenProfile, signOut } from './auth.js';
 import { isApiConfigured } from './config.js';
 
@@ -48,6 +49,7 @@ function showScreen(name) {
   SCREENS.forEach((s) => { $(`screen-${s}`).hidden = s !== name; });
   $('main-tabs').hidden = name !== 'home';
   if (name !== 'home') hideMargins();
+  setBucketVisible(name === 'home');
   requestAnimationFrame(updateStickyHeights);
 }
 
@@ -247,6 +249,8 @@ function selectTab(name, email = null) {
   state.tab = name;
   state.profileEmail = name === 'team' ? email : null;
   hideMargins();
+  $('welcome-title').hidden = name !== 'my'; // the greeting belongs to own notes only
+  document.body.dataset.tab = name;
   document.querySelectorAll('#main-tabs .tab').forEach((btn) => {
     const active = btn.dataset.tab === name;
     btn.classList.toggle('active', active);
@@ -717,18 +721,15 @@ function roleText(role) {
   return role === 'admin' ? 'Адміністратор' : 'Учасник';
 }
 
-const dayFormat = new Intl.DateTimeFormat('uk-UA', { dateStyle: 'long' });
 
 function renderMember(member) {
-  // Your own entry is not a link: your profile opens from your name in the top bar.
+  // Your own entry opens your profile as colleagues see it.
   const card = el('a', `card member${member.me ? ' member-self' : ''}`);
   card.href = routeHash('team', member.id || member.email);
   const text = el('div', 'member-text');
   const name = el('p', 'member-name', member.name);
   text.append(name);
-  const meta = [member.position || roleText(member.role), `нотаток: ${member.public_notes}`];
-  if (member.me) meta.unshift('Це ви');
-  text.append(el('p', 'member-meta muted', meta.join(' · ')));
+  if (member.me) text.append(el('p', 'member-meta muted', 'Це ви'));
   card.append(avatar(member), text);
   return card;
 }
@@ -763,39 +764,57 @@ async function loadTeam() {
   }
 }
 
-function renderProfile(user, notes) {
+// A profile as colleagues see it: avatar, name, about; then public notes by folder.
+function renderProfile(profile) {
+  const { user } = profile;
   const card = el('div', 'profile');
   const text = el('div', 'profile-text');
   const name = el('h2', 'profile-name', user.name);
   if (user.me) name.append(el('span', 'badge badge-mine', 'Це ви'));
   text.append(name);
-  if (user.position) text.append(el('p', 'profile-position', user.position));
-
-  const facts = el('ul', 'profile-facts muted');
-  const mail = el('a', '', user.email);
-  mail.href = `mailto:${user.email}`;
-  const mailItem = el('li');
-  mailItem.append(mail);
-  facts.append(mailItem, el('li', '', roleText(user.role)));
-  const joined = new Date(user.joined_at);
-  if (user.joined_at && !Number.isNaN(joined.getTime())) {
-    facts.append(el('li', '', `У команді з ${dayFormat.format(joined)}`));
-  }
-  facts.append(el('li', '', `Публічні нотатки: ${user.public_notes}`));
-  text.append(facts);
   if (user.bio) text.append(el('p', 'profile-bio', user.bio));
-  if (user.me) {
-    text.append(el('p', 'profile-hint muted',
-      'Так ваш профіль бачать колеги. Змінити його можна, натиснувши своє ім’я вгорі.'));
-  }
   card.append(avatar(user, 'large'), text);
   $('profile-card').replaceChildren(card);
+  renderProfileNotes();
+}
 
-  $('profile-notes-heading').hidden = false;
+// Folder tabs of a profile: «Загальні» (public notes without a folder), then folders that
+// hold public notes. Only tabs with notes are shown.
+function renderProfileNotes() {
+  const profile = state.profile;
+  if (!profile) return;
+  const notes = profile.notes || [];
+  const general = profile.general_folder || 'Загальні';
+  const tabs = [];
+  const loose = notes.filter((n) => !n.folder_id).length;
+  if (loose) tabs.push({ id: '', name: general, count: loose });
+  (profile.folders || []).forEach((f) => {
+    const count = notes.filter((n) => n.folder_id === f.id).length;
+    if (count) tabs.push({ id: f.id, name: f.name, count });
+  });
+  if (!tabs.some((t) => t.id === state.profileFolder)) state.profileFolder = tabs.length ? tabs[0].id : '';
+
+  const nav = $('profile-folders');
+  nav.hidden = tabs.length === 0;
+  nav.replaceChildren(...tabs.map((t) => {
+    const tab = el('button', 'tab folder-tab');
+    tab.type = 'button';
+    const active = t.id === state.profileFolder;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-current', active ? 'true' : 'false');
+    tab.append(el('span', 'folder-name', t.name), el('span', 'count', String(t.count)));
+    tab.addEventListener('click', () => {
+      state.profileFolder = t.id;
+      renderProfileNotes();
+    });
+    return tab;
+  }));
+
   const list = $('profile-notes');
-  list.replaceChildren(...notes.map(renderProfileNote));
+  const shown = notes.filter((n) => (n.folder_id || '') === state.profileFolder);
+  list.replaceChildren(...shown.map(renderProfileNote));
   if (notes.length === 0) {
-    list.append(el('p', 'empty muted', user.me
+    list.append(el('p', 'empty muted', profile.user.me
       ? 'У вас поки немає публічних нотаток.'
       : 'Тут поки немає публічних нотаток.'));
   }
@@ -807,7 +826,8 @@ async function openProfile(email) {
   $('profile-view').hidden = false;
   $('profile-card').replaceChildren();
   $('profile-notes').replaceChildren();
-  $('profile-notes-heading').hidden = true;
+  $('profile-folders').hidden = true;
+  state.profileFolder = '';
   const status = $('profile-status');
 
   // Show what we already know while the full profile loads.
@@ -821,7 +841,7 @@ async function openProfile(email) {
     if (state.profileEmail !== email) return; // user opened something else
     setStatus(status, '');
     state.profile = profile;
-    renderProfile(profile.user, profile.notes);
+    renderProfile(profile);
     showMargins(profile.user);
   } catch (err) {
     if (handleSessionError(err)) return;
@@ -848,7 +868,6 @@ let avatarDraft;
 function profileFormValues() {
   return {
     name: $('profile-name').value,
-    position: $('profile-position').value,
     bio: $('profile-bio').value,
     avatar: avatarDraft,
   };
@@ -925,7 +944,6 @@ function openProfileDialog() {
   avatarDraft = undefined;
   renderAvatarPreview();
   $('profile-name').value = user.name || '';
-  $('profile-position').value = user.position || '';
   $('profile-bio').value = user.bio || '';
   $('profile-readonly').textContent = `${user.email} · ${roleText(user.role)}`;
   $('profile-form').dataset.initial = JSON.stringify(profileFormValues());
@@ -958,13 +976,11 @@ async function submitProfile(event) {
   if (state.busy) return;
   const values = profileFormValues();
   const name = values.name.trim().replace(/\s+/g, ' ');
-  const position = values.position.trim().replace(/\s+/g, ' ');
   const bio = values.bio.trim();
   const status = $('profile-form-status');
 
   if (!name) return setStatus(status, 'Вкажіть ім’я.', 'error');
   if (name.length > 100) return setStatus(status, 'Ім’я довше за 100 символів.', 'error');
-  if (position.length > 100) return setStatus(status, 'Посада довша за 100 символів.', 'error');
   if (bio.length > PROFILE_BIO_MAX) {
     return setStatus(status, `«Про себе» довше за ${PROFILE_BIO_MAX} символів.`, 'error');
   }
@@ -972,20 +988,20 @@ async function submitProfile(event) {
   setProfileFormBusy(true);
   setStatus(status, 'Зберігаю…');
   try {
-    const payload = { name, position, bio };
+    const payload = { name, bio };
     if (values.avatar !== undefined) payload.avatar = values.avatar;
     const user = await updateProfile(payload);
     setProfileFormBusy(false);
     $('profile-dialog').close();
     state.user = {
-      ...state.user, name: user.name, position: user.position, bio: user.bio, avatar: user.avatar,
+      ...state.user, name: user.name, bio: user.bio, avatar: user.avatar,
     };
     setUserBox(state.user);
     $('welcome-title').textContent = `Привіт, ${user.name}!`;
     state.team = null;
     if (state.profile && state.profile.user.email === user.email) {
       state.profile = { ...state.profile, user };
-      renderProfile(user, state.profile.notes);
+      renderProfile(state.profile);
     }
     if (state.tab === 'team' && !state.profileEmail) showTeamList();
     setStatus($(state.profileEmail ? 'profile-status' : `${state.tab}-status`), 'Профіль збережено.', 'ok');
@@ -1213,7 +1229,7 @@ function startFolderDrag(event, tab) {
 
 // A vertical mouse wheel scrolls the folder list sideways.
 function folderWheel(event) {
-  const nav = $('folder-tabs');
+  const nav = event.currentTarget;
   if (nav.scrollWidth <= nav.clientWidth || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
   const max = nav.scrollWidth - nav.clientWidth;
   // At the end of the strip the wheel scrolls the page as usual.
@@ -1885,6 +1901,7 @@ function restoreVersion() {
 // ---------- Start ----------
 
 function bindEvents() {
+  initBucket({ listScores, submitScore, onSessionError: handleSessionError, errorText });
   initMargins({
     onSessionError: handleSessionError,
     errorText,
@@ -1912,6 +1929,7 @@ function bindEvents() {
   $('btn-delete-folder').addEventListener('click', removeFolder);
   $('folder-dialog').addEventListener('cancel', (event) => { if (state.busy) event.preventDefault(); });
   $('folder-tabs').addEventListener('wheel', folderWheel, { passive: false });
+  $('profile-folders').addEventListener('wheel', folderWheel, { passive: false });
   if ('ResizeObserver' in window) {
     const observer = new ResizeObserver(updateStickyHeights);
     observer.observe($('topbar'));
