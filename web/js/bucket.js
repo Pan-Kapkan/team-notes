@@ -209,11 +209,12 @@ const WATER_ALPHA = 0.72; // one colour for the water, the gathering drop and th
 const TAPER = 40; // px: at the left edge the water thins out to nothing
 
 function dropRadius(p) {
-  return 2 + p * 4.5;
+  return 1 + p * 2.25;
 }
 
+// The drop starts forming inside the water, a little above its lower edge.
 function hangY(p) {
-  return BASE + 3 + p * 12;
+  return BASE - 2.5 + p * 9;
 }
 
 // Bottom edge of the water at x: slow waves, small sags at the seven spots, the growing drop.
@@ -229,10 +230,10 @@ function surface(x, t) {
   if (a.point >= 0) {
     const dx = x - spotX(a.point);
     if (a.phase === 'grow' || a.phase === 'rest') {
-      const width = 14 - 7 * a.amp;
-      y += (hangY(a.amp) - BASE - 3) * Math.exp(-(dx * dx) / (2 * width * width));
+      const width = 10 - 5 * a.amp;
+      y += Math.max(0, hangY(a.amp) - BASE - 1.5) * Math.exp(-(dx * dx) / (2 * width * width));
     } else if (a.phase === 'recoil') {
-      y += 7 * a.recoil * Math.exp(-(dx * dx) / 90);
+      y += 4 * a.recoil * Math.exp(-(dx * dx) / 70);
     }
   }
   // The left edge thins out smoothly instead of being cut off.
