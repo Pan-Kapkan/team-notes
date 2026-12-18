@@ -26,7 +26,7 @@ const EMOJI = ['😀', '😂', '🙂', '😉', '😍', '🤔', '😎', '😅', '
 const TOOLBAR = [
   { id: 'h1', text: 'H', sub: '1', cls: 'tb-h', title: 'Заголовок (# пробіл)', block: 'h1' },
   { id: 'h2', text: 'H', sub: '2', cls: 'tb-h', title: 'Підзаголовок (## пробіл)', block: 'h2' },
-  { id: 'bold', text: 'B', cls: 'tb-bold', title: 'Жирний (Ctrl+B)', cmd: 'bold' },
+  { id: 'bold', text: 'B', cls: 'tb-bold', title: 'Жирний (Ctrl+B)', cmd: 'bold', split: 'inline' },
   { id: 'list', ico: 'list', title: 'Маркований список (- пробіл)', block: 'ul', split: 'lists' },
   { id: 'color', text: 'A', cls: 'tb-color', title: 'Колір тексту', menu: 'color' },
   { id: 'emoji', ico: 'emoji', title: 'Емоджі', menu: 'emoji' },
@@ -38,6 +38,13 @@ const TOOLBAR = [
 ];
 
 const MENUS = {
+  inline: [
+    { label: 'Жирний', hint: 'Ctrl+B', cmd: 'bold', mark: 'B', cls: 'mi-bold' },
+    { label: 'Курсив', hint: 'Ctrl+I', cmd: 'italic', mark: 'I', cls: 'mi-italic' },
+    { label: 'Підкреслений', hint: 'Ctrl+U', cmd: 'underline', mark: 'U', cls: 'mi-underline' },
+    { label: 'Закреслений', cmd: 'strikeThrough', mark: 'S', cls: 'mi-strike' },
+    { label: 'Код', cmd: 'code', ico: 'code' },
+  ],
   lists: [
     { label: 'Нумерований список', mark: '1.', block: 'ol' },
     { label: 'Маркований список', ico: 'bullet', icoCls: 'ico ico-dot', block: 'ul' },
@@ -48,10 +55,6 @@ const MENUS = {
     { label: 'Посилання', hint: 'Ctrl+K', cmd: 'link', ico: 'link' },
   ],
   more: [
-    { label: 'Курсив', hint: 'Ctrl+I', cmd: 'italic', mark: 'I', cls: 'mi-italic' },
-    { label: 'Підкреслений', hint: 'Ctrl+U', cmd: 'underline', mark: 'U', cls: 'mi-underline' },
-    { label: 'Закреслений', cmd: 'strikeThrough', mark: 'S', cls: 'mi-strike' },
-    { label: 'Код', cmd: 'code', ico: 'code' },
     { label: 'Цитата', hint: '> ', block: 'quote', ico: 'quote' },
     { label: 'Історія версій', cmd: 'history', ico: 'history', needsHistory: true },
     { label: 'Збільшити відступ', hint: 'Tab', cmd: 'indent', ico: 'indent' },
@@ -109,7 +112,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
     const more = document.createElement('button');
     more.type = 'button';
     more.className = 'tb-btn tb-caret';
-    more.title = 'Види списків';
+    more.title = item.split === 'inline' ? 'Форматування тексту' : 'Види списків';
     more.setAttribute('aria-label', more.title);
     more.setAttribute('aria-haspopup', 'true');
     more.append(icon('chevron'));
