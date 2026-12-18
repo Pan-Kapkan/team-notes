@@ -24,8 +24,9 @@ const EMOJI = ['😀', '😂', '🙂', '😉', '😍', '🤔', '😎', '😅', '
 // Toolbar, left to right. Items with `menu` open a list; every older command is still here.
 //   kind: 'text' (a letter) or an icon name. `split` = a separate ▾ button next to the main one.
 const TOOLBAR = [
-  { id: 'style', text: 'T', title: 'Стиль тексту', menu: 'style' },
-  { id: 'bold', text: 'B', cls: 'tb-bold', title: 'Жирний (Ctrl+B)', cmd: 'bold', split: 'inline' },
+  { id: 'h1', text: 'H', sub: '1', cls: 'tb-h', title: 'Заголовок (# пробіл)', block: 'h1' },
+  { id: 'h2', text: 'H', sub: '2', cls: 'tb-h', title: 'Підзаголовок (## пробіл)', block: 'h2' },
+  { id: 'bold', text: 'B', cls: 'tb-bold', title: 'Жирний (Ctrl+B)', cmd: 'bold' },
   { id: 'list', ico: 'list', title: 'Маркований список (- пробіл)', block: 'ul', split: 'lists' },
   { id: 'color', text: 'A', cls: 'tb-color', title: 'Колір тексту', menu: 'color' },
   { id: 'emoji', ico: 'emoji', title: 'Емоджі', menu: 'emoji' },
@@ -37,31 +38,21 @@ const TOOLBAR = [
 ];
 
 const MENUS = {
-  style: [
-    { label: 'Звичайний текст', block: 'p' },
-    { label: 'Підзаголовок', block: 'h2', cls: 'mi-h2' },
-    { label: 'Заголовок', block: 'h1', cls: 'mi-h1' },
-    { label: 'Цитата', block: 'quote' },
-  ],
-  inline: [
-    { label: 'Жирний', hint: 'Ctrl+B', cmd: 'bold', cls: 'mi-bold' },
-    { label: 'Курсив', hint: 'Ctrl+I', cmd: 'italic', cls: 'mi-italic' },
-    { label: 'Підкреслений', hint: 'Ctrl+U', cmd: 'underline', cls: 'mi-underline' },
-    { label: 'Закреслений', cmd: 'strikeThrough', cls: 'mi-strike' },
-    { label: 'Код', cmd: 'code', cls: 'mi-code' },
-  ],
   lists: [
-    { label: 'Маркований список', ico: 'bullet', icoCls: 'ico ico-dot', block: 'ul' },
     { label: 'Нумерований список', mark: '1.', block: 'ol' },
+    { label: 'Маркований список', ico: 'bullet', icoCls: 'ico ico-dot', block: 'ul' },
     { label: 'Чеклист', ico: 'checkSquare', block: 'todo' },
   ],
   insert: [
     { label: 'Роздільник', hint: '---', cmd: 'hr', ico: 'divider' },
-    { label: 'Цитата', hint: '> ', block: 'quote', ico: 'quote' },
     { label: 'Посилання', hint: 'Ctrl+K', cmd: 'link', ico: 'link' },
   ],
   more: [
+    { label: 'Курсив', hint: 'Ctrl+I', cmd: 'italic', mark: 'I', cls: 'mi-italic' },
+    { label: 'Підкреслений', hint: 'Ctrl+U', cmd: 'underline', mark: 'U', cls: 'mi-underline' },
+    { label: 'Закреслений', cmd: 'strikeThrough', mark: 'S', cls: 'mi-strike' },
     { label: 'Код', cmd: 'code', ico: 'code' },
+    { label: 'Цитата', hint: '> ', block: 'quote', ico: 'quote' },
     { label: 'Історія версій', cmd: 'history', ico: 'history', needsHistory: true },
     { label: 'Збільшити відступ', hint: 'Tab', cmd: 'indent', ico: 'indent' },
     { label: 'Зменшити відступ', hint: 'Shift+Tab', cmd: 'outdent', ico: 'outdent' },
@@ -93,6 +84,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
     b.className = `tb-btn ${item.cls || ''}`;
     if (item.text) b.textContent = item.text;
     else b.append(icon(item.ico));
+    if (item.sub) b.append(Object.assign(document.createElement('sub'), { textContent: item.sub }));
     b.title = item.title;
     b.setAttribute('aria-label', item.title);
     if (item.menu) b.setAttribute('aria-haspopup', 'true');
@@ -117,7 +109,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
     const more = document.createElement('button');
     more.type = 'button';
     more.className = 'tb-btn tb-caret';
-    more.title = item.split === 'inline' ? 'Інше форматування' : 'Види списків';
+    more.title = 'Види списків';
     more.setAttribute('aria-label', more.title);
     more.setAttribute('aria-haspopup', 'true');
     more.append(icon('chevron'));
@@ -991,7 +983,8 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
       try { bold = document.queryCommandState('bold'); } catch (err) { bold = false; }
     }
     mark('bold', bold);
-    mark('style', /^h[1-3]$/.test(type));
+    mark('h1', type === 'h1');
+    mark('h2', type === 'h2');
     mark('list', ['ul', 'ol', 'todo'].includes(type));
     const range = selectionRange();
     const startEl = range && (range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement);
