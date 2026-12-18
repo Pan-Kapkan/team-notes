@@ -173,8 +173,9 @@ export function getProfile(key) {
 // Updates the current user's own profile. Email and role cannot be changed.
 // avatar: a small image data URL, '' to go back to the Google photo, or leave it out to keep it.
 // Returns the updated user, same shape as getProfile().user.
-export function updateProfile({ name, bio, avatar }) {
+export function updateProfile({ name, bio, greeting, avatar }) {
   const payload = { name, bio };
+  if (greeting !== undefined) payload.greeting = greeting;
   if (avatar !== undefined) payload.avatar = avatar;
   return call('updateProfile', payload);
 }

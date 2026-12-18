@@ -48,7 +48,8 @@ function actionMe_(user) {
     position: member.position || '',
     bio: member.bio || '',
     avatar: avatar,
-    general_folder: own ? cellText_(own.general_folder).trim() : ''
+    general_folder: own ? cellText_(own.general_folder).trim() : '',
+    greeting: own ? cellText_(own.greeting).trim() : ''
   };
 }
 
@@ -222,9 +223,10 @@ function actionGetProfile_(user, payload) {
 var PROFILE_NAME_MAX = 100;
 var PROFILE_POSITION_MAX = 100;
 var PROFILE_BIO_MAX = 1000;
+var PROFILE_GREETING_MAX = 100;
 
 /**
- * Action `updateProfile`: the current user edits their own name, position, bio and,
+ * Action `updateProfile`: the current user edits their own name, position, bio, greeting and,
  * optionally, avatar (omitted = unchanged).
  * The row is found by the email from the token; email and role in the payload are ignored.
  * Returns the updated profile user (same shape as in getProfile).
@@ -241,6 +243,7 @@ function actionUpdateProfile_(user, payload) {
     var member = findMember_(user.email);
     member.public_notes = publicNoteCounts_()[user.email] || 0;
     member.me = true;
+    member.greeting = cellText_(findOwnUserRow_(user.email).greeting).trim();
     return member;
   });
 }
@@ -262,6 +265,14 @@ function validateProfile_(payload) {
     throw apiError_('VALIDATION', 'Bio is longer than ' + PROFILE_BIO_MAX + ' characters');
   }
   var fields = { name: name, bio: bio };
+  // Personal greeting above "My notes" ('' = the default «Привіт, <name>!»); omitted = unchanged.
+  if (payload.greeting !== undefined) {
+    var greeting = text(payload.greeting).replace(/\s+/g, ' ');
+    if (greeting.length > PROFILE_GREETING_MAX) {
+      throw apiError_('VALIDATION', 'Greeting is longer than ' + PROFILE_GREETING_MAX + ' characters');
+    }
+    fields.greeting = greeting;
+  }
   // The site no longer edits the position; an omitted field leaves the sheet value alone.
   if (payload.position !== undefined) fields.position = position;
   return fields;

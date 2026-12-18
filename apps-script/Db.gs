@@ -4,7 +4,7 @@
 
 /** Sheet names and their headers (row 1). Single source of truth for the schema. */
 var SCHEMA = {
-  Users: ['email', 'name', 'role', 'active', 'created_at', 'position', 'bio', 'avatar', 'general_folder'],
+  Users: ['email', 'name', 'role', 'active', 'created_at', 'position', 'bio', 'avatar', 'general_folder', 'greeting'],
   Notes: ['id', 'author_email', 'title', 'body', 'visibility', 'created_at', 'updated_at', 'deleted',
     'pinned', 'sort_order', 'folder_id', 'deadline', 'color'],
   Folders: ['id', 'author_email', 'name', 'created_at', 'updated_at', 'deleted', 'sort_order'],
