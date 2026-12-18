@@ -25,6 +25,7 @@ function getActions_() {
     reorderNotes: actionReorderNotes_,
     moveNote: actionMoveNote_,
     setNoteDeadline: actionSetNoteDeadline_,
+    setNoteColor: actionSetNoteColor_,
     listFolders: actionListFolders_,
     saveFolder: actionSaveFolder_,
     deleteFolder: actionDeleteFolder_,
@@ -33,7 +34,11 @@ function getActions_() {
     listNoteVersions: actionListNoteVersions_,
     listTeam: actionListTeam_,
     getProfile: actionGetProfile_,
-    updateProfile: actionUpdateProfile_
+    updateProfile: actionUpdateProfile_,
+    listMarks: actionListMarks_,
+    saveMark: actionSaveMark_,
+    moveMark: actionMoveMark_,
+    deleteMark: actionDeleteMark_
   };
 }
 
