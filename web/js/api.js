@@ -173,8 +173,8 @@ export function getProfile(key) {
 // Updates the current user's own profile. Email and role cannot be changed.
 // avatar: a small image data URL, '' to go back to the Google photo, or leave it out to keep it.
 // Returns the updated user, same shape as getProfile().user.
-export function updateProfile({ name, position, bio, avatar }) {
-  const payload = { name, position, bio };
+export function updateProfile({ name, bio, avatar }) {
+  const payload = { name, bio };
   if (avatar !== undefined) payload.avatar = avatar;
   return call('updateProfile', payload);
 }
@@ -205,4 +205,16 @@ export function moveMark(id, { side, x, y }) {
 // Delete a mark (its author or the profile owner).
 export function deleteMark(id) {
   return call('deleteMark', { id });
+}
+
+// ---------- Game records ----------
+// Board: { top: [{ name, score, me }], best } — the best score of each colleague, highest first.
+
+export function listScores(game) {
+  return call('listScores', { game });
+}
+
+// Records a finished game; the board comes back with `record: true` if it beat your best.
+export function submitScore(game, score) {
+  return call('submitScore', { game, score: Math.max(0, Math.floor(score)) });
 }
