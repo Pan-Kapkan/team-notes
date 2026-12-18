@@ -482,7 +482,13 @@ img.avatar { object-fit: cover; background: var(--border); }
 .tb-group .tb-btn:first-child { padding-right: 0.15rem; }
 .tb-caret { min-width: 1.2rem; padding: 0 0.15rem; }
 .tb-caret .ico { width: 0.95rem; height: 0.95rem; }
-.tb-bold { font-weight: 700; }
+.tb-bold, .tb-inline.mi-bold { font-weight: 700; }
+.tb-inline { font-size: 0.95rem; }
+.tb-inline.mi-semibold { font-weight: 600; }
+.tb-inline.mi-italic { font-style: italic; font-family: Georgia, "Times New Roman", serif; }
+.tb-inline.mi-underline { text-decoration: underline; }
+.tb-inline.mi-strike { text-decoration: line-through; }
+.tb-menu-item.mi-semibold .mi-label, .tb-menu-item.mi-semibold .mi-mark { font-weight: 600; }
 .tb-h { font-weight: 600; font-size: 0.95rem; }
 .tb-h sub { font-size: 0.65em; font-weight: 600; position: relative; top: 0.3em; line-height: 0; vertical-align: baseline; margin-left: 0.05em; }
 .tb-color {
@@ -536,6 +542,7 @@ img.avatar { object-fit: cover; background: var(--border); }
   --c-red: #ff7b72; --c-orange: #f0a35e; --c-yellow: #e3c45a; --c-green: #5fd08f;
   --c-blue: #79a8ff; --c-purple: #c49bff; --c-gray: #9aa2ae;
 }
+[data-weight="semi"] { font-weight: 600; }
 [data-color="red"] { color: var(--c-red); }
 [data-color="orange"] { color: var(--c-orange); }
 [data-color="yellow"] { color: var(--c-yellow); }
@@ -562,7 +569,6 @@ img.avatar { object-fit: cover; background: var(--border); }
   box-shadow: inset 0 0 0 2px var(--input-bg);
 }
 .rich-editor .blk[data-type="hr"] { cursor: default; }
-.editor-hint { display: block; margin-top: 0.3rem; font-size: 0.82rem; }
 
 /* Note card: buttons in the corner, ⋮⋮ handle outside the card */
 .note-head { align-items: center; }
@@ -867,35 +873,17 @@ body[data-tab="team"] main.container { padding-top: 0.6rem; }
 .profile-folders[hidden] { display: none; }
 
 /* «Відро»: water under the top bar on the right, drops falling into a grey bucket */
-.rain-layer { position: fixed; z-index: 6; pointer-events: none; overflow: hidden; }
+.rain-layer {
+  /* above the sticky folders bar (its background spans the whole width), below the top bar */
+  position: fixed; z-index: 25; pointer-events: none; overflow: hidden;
+  top: var(--topbar-h); right: 0; bottom: 0;
+}
 .rain-layer[hidden] { display: none; }
-.rain-film {
-  position: absolute; left: 0; right: 0; top: 0; height: 5px;
-  background: linear-gradient(to bottom, color-mix(in srgb, var(--c-blue) 45%, transparent), color-mix(in srgb, var(--c-blue) 10%, transparent));
-  border-radius: 0 0 6px 6px; opacity: 0.8;
-}
-.rain-bulge {
-  position: absolute; top: 2px; left: calc(100% - 44px); width: 14px; height: 14px; transform: translateX(-50%) scale(0.25, 0.2);
-  transform-origin: 50% 0; border-radius: 45% 45% 50% 50% / 30% 30% 70% 70%;
-  background: color-mix(in srgb, var(--c-blue) 70%, transparent);
-  box-shadow: inset -2px -3px 4px rgba(255, 255, 255, 0.25);
-}
-.rain-bulge.small { right: auto; left: 28%; width: 9px; height: 8px; animation: bulge-sway 5s ease-in-out infinite; }
-.rain-bulge.small.two { left: 60%; animation-delay: -2.2s; animation-duration: 6.5s; }
-@keyframes bulge-sway {
-  0%, 100% { transform: translateX(-50%) scale(0.5, 0.45); }
-  50% { transform: translateX(-50%) scale(0.85, 0.9); }
-}
-.rain-drop {
-  position: absolute; top: 0; width: 8px; height: 11px;
-  border-radius: 50% 50% 50% 50% / 35% 35% 65% 65%;
-  background: color-mix(in srgb, var(--c-blue) 85%, transparent);
-}
-.rain-drop { left: calc(100% - 44px); }
+.rain-canvas { position: absolute; inset: 0; display: block; }
 .rain-bucket {
   position: absolute; right: 16px; bottom: 14px; width: 56px; height: 54px; padding: 0; border: 0;
   background: none; cursor: pointer; pointer-events: auto; color: var(--muted);
-  transition: transform 0.15s;
+  transition: transform 0.15s, left 1.4s cubic-bezier(.45, 0, .25, 1);
 }
 .rain-bucket:hover { transform: translateY(-2px) scale(1.05); color: var(--text); }
 .rain-bucket:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
@@ -940,6 +928,11 @@ body[data-tab="team"] main.container { padding-top: 0.6rem; }
 .bg-message p { margin: 0.2rem 0; max-width: 28rem; }
 .bg-message .actions { margin-top: 1rem; justify-content: center; }
 .bg-final { font-size: 1.3rem; font-weight: 700; }
+.bg-sub { font-size: 0.95rem; color: var(--muted); }
+.bg-title {
+  position: absolute; top: 0.9rem; left: 3rem; right: 3rem; text-align: center; pointer-events: none;
+  font-weight: 700; font-size: 1.15rem; letter-spacing: 0.02em; color: var(--text);
+}
 .bg-record { color: var(--ok); font-weight: 600; }
 .bg-hint { font-size: 0.8rem; margin-top: 0.75rem !important; }
 .bg-panel {
@@ -962,5 +955,5 @@ body[data-tab="team"] main.container { padding-top: 0.6rem; }
 .bg-board-note { font-size: 0.8rem; margin: 0.5rem 0 0; }
 @media (prefers-reduced-motion: reduce) {
   .bucket-game, .bg-field, .bg-panel { transition: none; }
-  .rain-bulge.small { animation: none; }
+  .rain-bucket { transition: none; }
 }
