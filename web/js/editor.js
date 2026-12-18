@@ -26,7 +26,7 @@ const EMOJI = ['😀', '😂', '🙂', '😉', '😍', '🤔', '😎', '😅', '
 const TOOLBAR = [
   { id: 'h1', text: 'H', sub: '1', cls: 'tb-h', title: 'Заголовок (# пробіл)', block: 'h1' },
   { id: 'h2', text: 'H', sub: '2', cls: 'tb-h', title: 'Підзаголовок (## пробіл)', block: 'h2' },
-  { id: 'bold', text: 'B', cls: 'tb-bold', title: 'Жирний (Ctrl+B)', cmd: 'bold', split: 'inline' },
+  { id: 'bold', text: 'B', cls: 'tb-bold', title: 'Жирний (Ctrl+B)', cmd: 'bold', split: 'inline' }, // shows the last inline style
   { id: 'list', ico: 'list', title: 'Маркований список (- пробіл)', block: 'ul', split: 'lists' },
   { id: 'color', text: 'A', cls: 'tb-color', title: 'Колір тексту', menu: 'color' },
   { id: 'emoji', ico: 'emoji', title: 'Емоджі', menu: 'emoji' },
@@ -37,9 +37,13 @@ const TOOLBAR = [
   { id: 'more', ico: 'more', title: 'Ще', menu: 'more' },
 ];
 
+// The main part of the B ▾ button repeats the last style picked from its menu (kept in the browser).
+const INLINE_KEY = 'tn_inline_fmt';
+
 const MENUS = {
   inline: [
     { label: 'Жирний', hint: 'Ctrl+B', cmd: 'bold', mark: 'B', cls: 'mi-bold' },
+    { label: 'Напівжирний', cmd: 'semibold', mark: 'B', cls: 'mi-semibold' },
     { label: 'Курсив', hint: 'Ctrl+I', cmd: 'italic', mark: 'I', cls: 'mi-italic' },
     { label: 'Підкреслений', hint: 'Ctrl+U', cmd: 'underline', mark: 'U', cls: 'mi-underline' },
     { label: 'Закреслений', cmd: 'strikeThrough', mark: 'S', cls: 'mi-strike' },
@@ -95,9 +99,34 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
     b.addEventListener('mousedown', (e) => e.preventDefault());
     b.addEventListener('click', () => {
       if (item.menu) openMenu(item.menu, b);
+      else if (item.split === 'inline') runTool(inlineItem);
       else runTool(item);
     });
     return b;
+  }
+
+  let inlineItem = MENUS.inline[0];
+  try {
+    inlineItem = MENUS.inline.find((m) => m.cmd === localStorage.getItem(INLINE_KEY)) || inlineItem;
+  } catch (err) { /* storage off: bold */ }
+
+  // Shows the remembered style on the main B button.
+  function showInline() {
+    const b = buttons.get('bold');
+    if (!b) return;
+    b.replaceChildren();
+    b.className = `tb-btn tb-inline ${inlineItem.cls || ''}`;
+    if (inlineItem.ico) b.append(icon(inlineItem.ico));
+    else b.textContent = inlineItem.mark;
+    const title = inlineItem.hint ? `${inlineItem.label} (${inlineItem.hint})` : inlineItem.label;
+    b.title = title;
+    b.setAttribute('aria-label', title);
+  }
+
+  function rememberInline(item) {
+    inlineItem = item;
+    try { localStorage.setItem(INLINE_KEY, item.cmd); } catch (err) { /* ignore */ }
+    showInline();
   }
 
   TOOLBAR.forEach((item) => {
@@ -122,6 +151,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
     group.append(b, more);
     toolbar.append(group);
   });
+  showInline();
 
   // ---------- Menus ----------
 
@@ -204,7 +234,11 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
           hint.textContent = item.hint;
           row.append(hint);
         }
-        row.addEventListener('click', () => { closeMenu(); runTool(item); });
+        row.addEventListener('click', () => {
+          closeMenu();
+          if (name === 'inline') rememberInline(item);
+          runTool(item);
+        });
         node.append(row);
       });
     }
@@ -405,7 +439,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
     }
     const stray = Array.from(root.childNodes).some((n) => !(n.nodeType === Node.ELEMENT_NODE && n.classList.contains('blk')));
     const messy = Array.from(root.querySelectorAll('.blk:not([data-type="hr"]) *')).some((n) => !ALLOWED_INLINE.has(n.tagName) || n.hasAttribute('style') || n.hasAttribute('class')
-      || (n.tagName === 'SPAN' && !n.dataset.caret && !TEXT_COLORS.includes(n.dataset.color))
+      || (n.tagName === 'SPAN' && !n.dataset.caret && !TEXT_COLORS.includes(n.dataset.color) && n.dataset.weight !== 'semi')
       || (n.tagName === 'IMG' && !safeImageSrc(n.getAttribute('src'))));
     if (stray || messy) {
       const range = selectionRange();
@@ -448,10 +482,12 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
           if (!safeImageSrc(n.getAttribute('src'))) { n.remove(); return; }
           Array.from(n.attributes).forEach((a) => { if (!IMG_ATTRS.includes(a.name)) n.removeAttribute(a.name); });
         } else if (n.tagName === 'SPAN') {
-          const color = n.dataset.color;
-          if (!TEXT_COLORS.includes(color)) { n.replaceWith(...n.childNodes); return; }
+          const color = TEXT_COLORS.includes(n.dataset.color) ? n.dataset.color : '';
+          const semi = n.dataset.weight === 'semi';
+          if (!color && !semi) { n.replaceWith(...n.childNodes); return; }
           Array.from(n.attributes).forEach((a) => n.removeAttribute(a.name));
-          n.dataset.color = color;
+          if (color) n.dataset.color = color;
+          if (semi) n.dataset.weight = 'semi';
         } else if (n.tagName === 'A') {
           const href = safeHref(n.getAttribute('href'));
           Array.from(n.attributes).forEach((a) => n.removeAttribute(a.name));
@@ -784,6 +820,22 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
 
   // Colours the selected text ('' removes the colour). Works line by line.
   function applyColor(color) {
+    applySpan('color', color);
+  }
+
+  // Semibold on/off: off when the selection starts in semibold text.
+  function toggleSemibold() {
+    const range = selectionRange();
+    if (!range) return;
+    const startEl = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
+    const inSemi = startEl.closest('span[data-weight="semi"]');
+    applySpan('weight', inSemi && root.contains(inSemi) ? '' : 'semi');
+  }
+
+  // Sets data-<key> on spans around the selected text ('' removes it). Works line by line.
+  function applySpan(key, value) {
+    const color = value;
+    const sel = `span[data-${key}]`;
     const range = selectionRange();
     if (!range || range.collapsed) return;
     const blocks = selectedBlocks().filter((b) => b.dataset.type !== 'hr');
@@ -796,9 +848,9 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
         if (blk.contains(range.endContainer)) part.setEnd(range.endContainer, range.endOffset);
         if (part.collapsed) return;
         const fragment = part.extractContents();
-        fragment.querySelectorAll('span[data-color]').forEach((sp) => sp.replaceWith(...sp.childNodes));
+        fragment.querySelectorAll(sel).forEach((sp) => sp.removeAttribute(`data-${key}`));
         // Step out of a coloured span around the caret, splitting it in two.
-        let host = (part.startContainer.nodeType === Node.ELEMENT_NODE ? part.startContainer : part.startContainer.parentElement).closest('span[data-color]');
+        let host = (part.startContainer.nodeType === Node.ELEMENT_NODE ? part.startContainer : part.startContainer.parentElement).closest(sel);
         if (host && !blk.contains(host)) host = null;
         if (host) {
           const tail = document.createRange();
@@ -815,7 +867,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
         let node;
         if (color) {
           node = document.createElement('span');
-          node.dataset.color = color;
+          node.dataset[key] = color;
           node.append(fragment);
         } else {
           node = document.createElement('span');
@@ -864,6 +916,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
     if (item.cmd === 'hr') return insertDivider();
     if (item.cmd === 'link') return editLink();
     if (item.cmd === 'code') return toggleCode();
+    if (item.cmd === 'semibold') return toggleSemibold();
     if (item.cmd === 'indent') return changeIndent(1);
     if (item.cmd === 'outdent') return changeIndent(-1);
     if (item.cmd === 'clear') return clearFormatting();
@@ -981,16 +1034,20 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
       b.classList.toggle('active', active);
       b.setAttribute('aria-pressed', String(active));
     };
-    let bold = false;
-    if (blk) {
-      try { bold = document.queryCommandState('bold'); } catch (err) { bold = false; }
+    const range = selectionRange();
+    const startEl = range && (range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement);
+    let on = false;
+    if (blk && startEl) {
+      if (inlineItem.cmd === 'code') on = Boolean(startEl.closest('code'));
+      else if (inlineItem.cmd === 'semibold') on = Boolean(startEl.closest('span[data-weight="semi"]'));
+      else {
+        try { on = document.queryCommandState(inlineItem.cmd); } catch (err) { on = false; }
+      }
     }
-    mark('bold', bold);
+    mark('bold', on);
     mark('h1', type === 'h1');
     mark('h2', type === 'h2');
     mark('list', ['ul', 'ol', 'todo'].includes(type));
-    const range = selectionRange();
-    const startEl = range && (range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement);
     mark('link', Boolean(startEl && startEl.closest('a')));
     buttons.get('undo').disabled = root.contentEditable !== 'true' || (historyIndex <= 0 && !snapshotTimer);
     buttons.get('redo').disabled = root.contentEditable !== 'true' || historyIndex >= history.length - 1;

@@ -586,14 +586,6 @@ function openNoteMenu(note, anchor, row) {
   if (same) return;
   const node = el('div', 'tb-menu note-menu');
   node.setAttribute('role', 'menu');
-  const edit = el('button', 'tb-menu-item');
-  edit.type = 'button';
-  edit.setAttribute('role', 'menuitem');
-  edit.append(icon('pencil'), el('span', 'mi-label', 'Редагувати'));
-  edit.addEventListener('click', () => {
-    closeNoteMenu();
-    openEditor(note);
-  });
   const del = el('button', 'tb-menu-item danger');
   del.type = 'button';
   del.setAttribute('role', 'menuitem');
@@ -624,7 +616,7 @@ function openNoteMenu(note, anchor, row) {
     swatches.append(sw);
   });
   colors.append(colorsHead, swatches);
-  node.append(edit, colors, del);
+  node.append(colors, del);
   document.body.append(node);
   const box = anchor.getBoundingClientRect();
   node.style.left = `${Math.max(8, Math.min(box.right - node.offsetWidth, window.innerWidth - node.offsetWidth - 8))}px`;
@@ -635,7 +627,7 @@ function openNoteMenu(note, anchor, row) {
   noteMenu = { node, anchor };
   document.addEventListener('mousedown', outsideNoteMenu, true);
   document.addEventListener('keydown', noteMenuKey, true);
-  edit.focus();
+  (swatches.querySelector('[aria-pressed="true"]') || swatches.firstChild).focus();
 }
 
 const NOTE_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'];
@@ -1750,6 +1742,19 @@ function isEditorDirty() {
   return !$('note-editor').hidden && JSON.stringify(editorValues()) !== $('note-editor').dataset.initial;
 }
 
+// A double click outside the open editor saves the note and closes the form
+// (only closes it when nothing changed). Dialogs, menus and the game are left alone.
+function editorOutsideDblclick(event) {
+  const form = $('note-editor');
+  if (form.hidden || state.busy || !(event.target instanceof Element)) return;
+  if (event.target.closest('#note-editor, dialog, .tb-menu, .bucket-game, .rain-layer, .topbar')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  window.getSelection()?.removeAllRanges();
+  if (isEditorDirty()) submitEditor(event);
+  else closeEditor();
+}
+
 function cancelEditor() {
   if (isEditorDirty() && !confirm('Скасувати зміни? Незбережений текст буде втрачено.')) return;
   closeEditor();
@@ -1958,6 +1963,7 @@ function bindEvents() {
   });
   $('btn-cancel-note').addEventListener('click', cancelEditor);
   $('note-editor').addEventListener('submit', submitEditor);
+  document.addEventListener('dblclick', editorOutsideDblclick, true);
   $('note-editor').addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') submitEditor(event);
   });
