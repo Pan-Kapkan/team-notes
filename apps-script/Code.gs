@@ -38,7 +38,9 @@ function getActions_() {
     listMarks: actionListMarks_,
     saveMark: actionSaveMark_,
     moveMark: actionMoveMark_,
-    deleteMark: actionDeleteMark_
+    deleteMark: actionDeleteMark_,
+    listScores: actionListScores_,
+    submitScore: actionSubmitScore_
   };
 }
 

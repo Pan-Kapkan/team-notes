@@ -11,7 +11,8 @@ var SCHEMA = {
   NoteVersions: ['id', 'note_id', 'author_email', 'title', 'body', 'created_at'],
   ProfileMarks: ['id', 'profile_email', 'author_email', 'anonymous', 'kind', 'data', 'side', 'x', 'y', 'w',
     'created_at', 'updated_at', 'deleted'],
-  Messages: ['id', 'from_email', 'to_email', 'body', 'created_at', 'read_at']
+  Messages: ['id', 'from_email', 'to_email', 'body', 'created_at', 'read_at'],
+  Scores: ['game', 'email', 'score', 'created_at']
 };
 
 /** Columns stored as plain text so Sheets does not turn ISO strings into dates. */

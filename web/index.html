@@ -109,12 +109,11 @@
 
         <div id="profile-view" hidden>
           <div class="toolbar">
-            <a href="#team" class="btn btn-ghost">← До команди</a>
             <span id="profile-mark-tools" class="mark-tools-bar"></span>
           </div>
           <p id="profile-status" class="status" role="status" aria-live="polite"></p>
           <div id="profile-card"></div>
-          <h3 id="profile-notes-heading" class="section-heading" hidden>Публічні нотатки</h3>
+          <nav id="profile-folders" class="tabs folder-tabs profile-folders" aria-label="Папки" hidden></nav>
           <div id="profile-notes" class="note-list"></div>
         </div>
       </div>
@@ -138,11 +137,6 @@
       <label class="field">
         <span>Ім'я</span>
         <input id="profile-name" type="text" maxlength="100" autocomplete="name" required>
-      </label>
-      <label class="field">
-        <span>Посада</span>
-        <input id="profile-position" type="text" maxlength="100" autocomplete="organization-title"
-          placeholder="Наприклад, менеджер проєктів">
       </label>
       <label class="field">
         <span>Про себе</span>
