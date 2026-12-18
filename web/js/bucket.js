@@ -107,31 +107,31 @@ function layoutAmbient() {
   a.canvas.style.width = `${a.w}px`;
   a.canvas.style.height = `${a.h}px`;
   if (a.point < 0) a.point = Math.floor(Math.random() * SPOTS);
-  moveBucketTo(spotX(a.point), true);
   a.last = performance.now();
   if (reduceMotion()) drawAmbient(a.last / 1000);
   else a.raf = requestAnimationFrame(ambientFrame);
 }
 
-// Seven places along the ceiling where water can gather.
-function spotX(i) {
-  const pad = 26;
-  return pad + (i + 0.5) * ((ambient.w - pad * 2) / SPOTS);
+// Seven places along the ceiling where water can gather; the last one is right above the bucket,
+// drops from the others fall past it to the floor.
+function bucketX() {
+  const { bucket } = ambient;
+  return bucket.offsetWidth ? bucket.offsetLeft + bucket.offsetWidth / 2 : ambient.w - 44;
 }
 
-function moveBucketTo(x, instant) {
-  const { bucket } = ambient;
-  if (instant) bucket.style.transition = 'none';
-  bucket.style.left = `${Math.round(x - bucket.offsetWidth / 2)}px`;
-  if (instant) {
-    void bucket.offsetWidth;
-    bucket.style.transition = '';
-  }
+function spotX(i) {
+  const last = bucketX();
+  const first = Math.min(48, last * 0.4);
+  return first + i * ((last - first) / (SPOTS - 1));
 }
 
 function bucketMouthY() {
   const { bucket } = ambient;
   return ambient.h - (bucket.offsetHeight + 14) + bucket.offsetHeight * 0.3;
+}
+
+function floorY() {
+  return ambient.h - 14;
 }
 
 function nextPoint() {
@@ -142,7 +142,6 @@ function nextPoint() {
   a.phase = 'grow';
   a.phaseT = 0;
   a.growFor = 3.5 + Math.random() * 2.5;
-  moveBucketTo(spotX(p));
 }
 
 function ambientFrame(now) {
@@ -189,48 +188,57 @@ function stepAmbient(dt) {
     const d = a.drop;
     d.v += 1500 * dt; // gravity, px/s²
     d.y += d.v * dt;
-    if (d.y + d.r >= bucketMouthY()) {
-      a.splashes.push({ x: d.x, y: bucketMouthY(), t: 0 });
+    const inBucket = Math.abs(d.x - bucketX()) < 14;
+    const bottom = inBucket ? bucketMouthY() : floorY();
+    if (d.y + d.r >= bottom) {
+      a.splashes.push({ x: d.x, y: bottom, t: 0, floor: !inBucket });
       a.drop = null;
-      a.bucket.classList.remove('splash');
-      void a.bucket.offsetWidth; // restart the ripple animation
-      a.bucket.classList.add('splash');
+      if (inBucket) {
+        a.bucket.classList.remove('splash');
+        void a.bucket.offsetWidth; // restart the ripple animation
+        a.bucket.classList.add('splash');
+      }
     }
   }
   a.splashes.forEach((sp) => { sp.t += dt; });
-  a.splashes = a.splashes.filter((sp) => sp.t < 0.45);
+  a.splashes = a.splashes.filter((sp) => sp.t < (sp.floor ? 1.6 : 0.45));
 }
 
-const BASE = 9; // thickness of the water under the ceiling, px
+const BASE = 5.6; // thickness of the water under the ceiling, px
+const WATER_ALPHA = 0.72; // one colour for the water, the gathering drop and the falling drop
+const TAPER = 40; // px: at the left edge the water thins out to nothing
 
 function dropRadius(p) {
-  return 2 + p * 4.5;
+  return 1 + p * 2.25;
 }
 
+// The drop starts forming inside the water, a little above its lower edge.
 function hangY(p) {
-  return BASE + 3 + p * 12;
+  return BASE - 2.5 + p * 9;
 }
 
 // Bottom edge of the water at x: slow waves, small sags at the seven spots, the growing drop.
 function surface(x, t) {
   const a = ambient;
-  let y = BASE + 1.6 * Math.sin(x * 0.03 + t * 0.5) + 1.1 * Math.sin(x * 0.071 - t * 0.75 + 1.3)
-    + 0.6 * Math.sin(x * 0.15 + t * 1.05);
+  let y = BASE + 0.8 * Math.sin(x * 0.03 + t * 0.5) + 0.55 * Math.sin(x * 0.071 - t * 0.75 + 1.3)
+    + 0.3 * Math.sin(x * 0.15 + t * 1.05);
   for (let i = 0; i < SPOTS; i++) {
     const dx = x - spotX(i);
-    const sag = 2.2 + 1.3 * Math.sin(t * 0.6 + a.seeds[i]);
+    const sag = 1.4 + 0.8 * Math.sin(t * 0.6 + a.seeds[i]);
     y += sag * Math.exp(-(dx * dx) / 220);
   }
   if (a.point >= 0) {
     const dx = x - spotX(a.point);
     if (a.phase === 'grow' || a.phase === 'rest') {
-      const width = 14 - 7 * a.amp;
-      y += (hangY(a.amp) - BASE - 3) * Math.exp(-(dx * dx) / (2 * width * width));
+      const width = 10 - 5 * a.amp;
+      y += Math.max(0, hangY(a.amp) - BASE - 1.5) * Math.exp(-(dx * dx) / (2 * width * width));
     } else if (a.phase === 'recoil') {
-      y += 7 * a.recoil * Math.exp(-(dx * dx) / 90);
+      y += 4 * a.recoil * Math.exp(-(dx * dx) / 70);
     }
   }
-  return Math.max(1.5, y);
+  // The left edge thins out smoothly instead of being cut off.
+  const k = Math.min(1, Math.max(0, x / TAPER));
+  return Math.max(1, y) * k * k * (3 - 2 * k);
 }
 
 function drawAmbient(t) {
@@ -240,60 +248,52 @@ function drawAmbient(t) {
   ctx.clearRect(0, 0, a.w, a.h);
   const water = cssVar('--c-blue', '#79a8ff');
 
-  // The water mass.
+  const color = withAlpha(water, WATER_ALPHA);
+  ctx.fillStyle = color;
+
+  // The water mass and the drop gathering under it: one shape, so it is all one colour.
   ctx.beginPath();
   ctx.moveTo(0, 0);
   for (let x = 0; x <= a.w; x += 2) ctx.lineTo(x, surface(x, t));
   ctx.lineTo(a.w, 0);
   ctx.closePath();
-  const grad = ctx.createLinearGradient(0, 0, 0, 30);
-  grad.addColorStop(0, withAlpha(water, 0.45));
-  grad.addColorStop(1, withAlpha(water, 0.85));
-  ctx.fillStyle = grad;
-  ctx.fill();
-
-  // The drop gathering at the chosen spot hangs from the water.
   if (a.phase === 'grow' && a.amp > 0.05) {
     const r = dropRadius(a.amp);
-    ctx.fillStyle = withAlpha(water, 0.85);
-    ctx.beginPath();
-    ctx.ellipse(spotX(a.point), hangY(a.amp), r * 0.95, r * (1 + a.amp * 0.15), 0, 0, Math.PI * 2);
-    ctx.fill();
+    const x = spotX(a.point);
+    const y = hangY(a.amp);
+    ctx.moveTo(x + r * 0.95, y);
+    // Same winding as the water outline, so where they overlap stays filled.
+    ctx.ellipse(x, y, r * 0.95, r * (1 + a.amp * 0.15), 0, 0, Math.PI * 2, true);
   }
-
-  // A soft highlight along the surface.
-  ctx.beginPath();
-  for (let x = 0; x <= a.w; x += 3) {
-    const y = surface(x, t) - 1.6;
-    if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-  }
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
+  ctx.fill('nonzero');
 
   // The falling drop stretches as it speeds up.
   if (a.drop) {
     const d = a.drop;
     const stretch = 1 + Math.min(0.6, d.v / 1600);
-    ctx.fillStyle = withAlpha(water, 0.9);
     drawDrop(ctx, d.x, d.y, d.r / Math.sqrt(stretch), stretch);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-    ctx.beginPath();
-    ctx.arc(d.x - d.r * 0.3, d.y - d.r * 0.1, d.r * 0.22, 0, Math.PI * 2);
-    ctx.fill();
   }
 
-  // Splashes at the bucket.
+  // Splashes: in the bucket a few droplets; on the floor droplets and a small puddle that dries.
   a.splashes.forEach((sp) => {
-    const p = sp.t / 0.45;
-    ctx.fillStyle = withAlpha(water, 0.85 * (1 - p));
-    [-1, 1].forEach((side) => {
-      const x = sp.x + side * (4 + p * 10);
-      const y = sp.y - 14 * p + 22 * p * p;
+    const p = Math.min(1, sp.t / 0.45);
+    if (p < 1) {
+      ctx.fillStyle = withAlpha(water, WATER_ALPHA * (1 - p));
+      [-1, 1].forEach((side) => {
+        const x = sp.x + side * (4 + p * 10);
+        const y = sp.y - 14 * p + 22 * p * p;
+        ctx.beginPath();
+        ctx.arc(x, y, 1.6 * (1 - p * 0.5), 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+    if (sp.floor) {
+      const q = sp.t / 1.6;
+      ctx.fillStyle = withAlpha(water, WATER_ALPHA * 0.8 * (1 - q));
       ctx.beginPath();
-      ctx.arc(x, y, 1.6 * (1 - p * 0.5), 0, Math.PI * 2);
+      ctx.ellipse(sp.x, sp.y - 1, 4 + Math.min(1, sp.t * 4) * 7, 1.8, 0, 0, Math.PI * 2);
       ctx.fill();
-    });
+    }
   });
 }
 
@@ -408,7 +408,7 @@ function showMessage(kind, extra = {}) {
       el('p', '', 'Стеля почала трошки підтікати, тому треба підсапортити і не дати воді захопити FRACTAL HUB.'),
       el('p', 'muted', 'Одна крапля на підлозі — і ніхто до нас не прийде. Що довше тримаєтесь, то швидше ростуть очки (кажуть, що коли рахунок досягне 10 000 очок, може з’явитись перший лід).'));
   } else {
-    box.append(el('h2', '', 'Підвели Сантьяго'), el('p', 'bg-sub', 'Знову ніхто не прийде('),
+    box.append(el('h2', '', 'Ми підвели Сантьяго('), el('p', 'bg-sub', 'Знову ніхто не прийде 😢'),
       el('p', 'bg-final', `Рахунок: ${extra.score}`));
     if (extra.record) box.append(el('p', 'bg-record', 'Новий особистий рекорд!'));
   }
