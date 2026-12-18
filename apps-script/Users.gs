@@ -41,6 +41,7 @@ function actionMe_(user) {
   }
   var own = findOwnUserRow_(user.email);
   return {
+    id: userId_(user.email),
     email: user.email,
     name: user.name,
     role: user.role,
@@ -55,6 +56,22 @@ function actionMe_(user) {
 function findMember_(email) {
   var found = null;
   activeUsers_().forEach(function (m) { if (m.email === email) found = m; });
+  return found;
+}
+
+/**
+ * An active member by payload.id (public user id) or payload.email.
+ * Missing both -> VALIDATION; unknown or inactive -> NOT_FOUND.
+ */
+function findMemberByKey_(payload) {
+  var id = payload && typeof payload.id === 'string' ? payload.id.trim() : '';
+  var email = normalizeEmail_(payload && typeof payload.email === 'string' ? payload.email : '');
+  if (!id && !email) throw apiError_('VALIDATION', 'Missing id or email');
+  var found = null;
+  activeUsers_().forEach(function (m) {
+    if ((id && m.id === id) || (!id && m.email === email)) found = m;
+  });
+  if (!found) throw apiError_('NOT_FOUND', 'User not found');
   return found;
 }
 
@@ -75,6 +92,16 @@ function userNames_() {
     if (email) names[email] = cellText_(row.name).trim() || email;
   });
   return names;
+}
+
+/**
+ * A short public id of a user for links (#my/<id>, #team/<id>): derived from the email,
+ * so it needs no column and never changes. 12 characters of base64url SHA-256.
+ */
+function userId_(email) {
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'team-notes:' + normalizeEmail_(email),
+    Utilities.Charset.UTF_8);
+  return Utilities.base64EncodeWebSafe(digest).slice(0, 12);
 }
 
 function normalizeEmail_(email) {
@@ -99,6 +126,7 @@ function activeUsers_() {
     .map(function (row) {
       var email = normalizeEmail_(row.email);
       return {
+        id: userId_(email),
         email: email,
         name: cellText_(row.name).trim() || email,
         role: String(row.role || '').trim().toLowerCase() === 'admin' ? 'admin' : 'member',
@@ -138,10 +166,8 @@ function actionListTeam_(user) {
  * the profile shows what colleagues see. Inactive or unknown email -> NOT_FOUND.
  */
 function actionGetProfile_(user, payload) {
-  var email = normalizeEmail_(payload && typeof payload.email === 'string' ? payload.email : '');
-  if (!email) throw apiError_('VALIDATION', 'Missing email');
-  var member = findMember_(email);
-  if (!member) throw apiError_('NOT_FOUND', 'User not found');
+  var member = findMemberByKey_(payload);
+  var email = member.email;
 
   var notes = readRows_('Notes')
     .filter(function (row) {
@@ -154,6 +180,7 @@ function actionGetProfile_(user, payload) {
         id: cellText_(row.id),
         title: cellText_(row.title),
         body: cellText_(row.body),
+        color: noteColor_(row.color),
         created_at: cellText_(row.created_at),
         updated_at: cellText_(row.updated_at)
       };

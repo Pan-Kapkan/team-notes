@@ -1,6 +1,6 @@
 // UI: sections, rendering, events. User text is inserted via textContent only.
 import {
-  me, listMyNotes, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote, setNoteDeadline,
+  me, listMyNotes, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote, setNoteDeadline, setNoteColor,
   listFolders, saveFolder, deleteFolder, reorderFolders, setGeneralFolderName, listNoteVersions,
   listTeam, getProfile, updateProfile,
   ApiError,
@@ -8,6 +8,7 @@ import {
 import { renderRich, toggleTodo } from './rich.js';
 import { createRichEditor } from './editor.js';
 import { icon } from './icons.js';
+import { initMargins, showMargins, hideMargins } from './margins.js';
 import { initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenProfile, signOut } from './auth.js';
 import { isApiConfigured } from './config.js';
 
@@ -46,6 +47,7 @@ function storedFolderId() {
 function showScreen(name) {
   SCREENS.forEach((s) => { $(`screen-${s}`).hidden = s !== name; });
   $('main-tabs').hidden = name !== 'home';
+  if (name !== 'home') hideMargins();
   requestAnimationFrame(updateStickyHeights);
 }
 
@@ -201,22 +203,34 @@ function handleSignOut() {
 
 // ---------- Tabs ----------
 
-// Routes: #my, #team, #team/<email> (a member's profile). Old #feed links open #my.
+// Routes: #my/<id> (own notes; everyone has their own link), #team, #team/<id> (a member's profile).
+// <id> is the member's public id; old links with an email still work. A colleague who opens
+// someone's #my/<id> link sees that person's profile. Plain #my and old #feed links open own notes.
 function routeFromHash() {
   const [name, ...rest] = location.hash.replace('#', '').split('/');
   if (!TABS.includes(name)) return { tab: 'my', email: null };
-  let email = null;
-  if (name === 'team' && rest.length) {
+  let key = null;
+  if (rest.length) {
     try {
-      email = decodeURIComponent(rest.join('/')).trim().toLowerCase() || null;
+      key = decodeURIComponent(rest.join('/')).trim() || null;
     } catch (err) {
-      email = null;
+      key = null;
     }
+    if (key && key.includes('@')) key = key.toLowerCase();
   }
-  return { tab: name, email };
+  if (name === 'my') {
+    if (key && !isMe(key)) return { tab: 'team', email: key };
+    return { tab: 'my', email: null };
+  }
+  return { tab: name, email: key };
+}
+
+function isMe(key) {
+  return Boolean(state.user && key && (key === state.user.id || key === state.user.email));
 }
 
 function routeHash(tab, email) {
+  if (tab === 'my') return state.user && state.user.id ? `#my/${state.user.id}` : '#my';
   return email ? `#${tab}/${encodeURIComponent(email)}` : `#${tab}`;
 }
 
@@ -232,6 +246,7 @@ function openRoute(route) {
 function selectTab(name, email = null) {
   state.tab = name;
   state.profileEmail = name === 'team' ? email : null;
+  hideMargins();
   document.querySelectorAll('#main-tabs .tab').forEach((btn) => {
     const active = btn.dataset.tab === name;
     btn.classList.toggle('active', active);
@@ -313,11 +328,12 @@ function iconButton(className, iconName, label) {
 }
 
 // Own note: a row with the ⋮⋮ handle outside the card on the left, and the card itself.
-// Buttons in the corner, left to right: edit, pin, public/private, menu.
+// Buttons in the corner, left to right: deadline, public/private, pin, menu.
 function renderMyNote(note) {
   const row = el('div', `note-row${note.pinned ? ' pinned' : ''}`);
   row.dataset.id = note.id;
   const card = el('article', `card note${note.pinned ? ' pinned' : ''}`);
+  if (note.color) card.dataset.bg = note.color;
   const head = el('div', 'note-head');
   head.append(el('h3', 'note-title', note.title || 'Без назви'));
 
@@ -329,7 +345,7 @@ function renderMyNote(note) {
   const more = iconButton('note-btn', 'kebab', 'Дії з нотаткою');
   more.setAttribute('aria-haspopup', 'true');
   more.addEventListener('click', () => openNoteMenu(note, more, row));
-  tools.append(deadlineControl(note), pinButton(note), eye, more);
+  tools.append(deadlineControl(note), eye, pinButton(note), more);
   head.append(tools);
 
   card.append(head, noteBody(note, (index, checked) => toggleCheck(note.id, index, checked)));
@@ -346,6 +362,7 @@ function renderMyNote(note) {
 // Notes on a profile page: always public, author is the profile owner.
 function renderProfileNote(note) {
   const card = el('article', 'card note');
+  if (note.color) card.dataset.bg = note.color;
   const head = el('div', 'note-head');
   head.append(el('h3', 'note-title', note.title || 'Без назви'));
   card.append(head, noteBody(note));
@@ -388,10 +405,12 @@ function deadlineControl(note) {
       deadlineLabel(note.deadline));
     label.type = 'button';
     label.title = note.deadline < today ? 'Дедлайн минув' : 'Дедлайн';
+    label.setAttribute('aria-haspopup', 'true');
     label.addEventListener('click', () => openCalendar(note, label));
     wrap.append(label);
+    return wrap; // with a date set, the date itself opens the calendar
   }
-  const button = iconButton('note-btn', 'calendar', note.deadline ? 'Змінити дедлайн' : 'Встановити дедлайн');
+  const button = iconButton('note-btn', 'calendar', 'Встановити дедлайн');
   button.setAttribute('aria-haspopup', 'true');
   button.addEventListener('click', () => openCalendar(note, button));
   wrap.append(button);
@@ -467,9 +486,11 @@ function renderCalendar() {
 
   const grid = el('div', 'cal-grid');
   WEEKDAYS.forEach((d) => grid.append(el('span', 'cal-wd', d)));
-  // Six weeks from the Monday on or before the 1st.
-  const start = new Date(month.getFullYear(), month.getMonth(), 1 - ((month.getDay() + 6) % 7));
-  for (let i = 0; i < 42; i++) {
+  // Whole weeks from the Monday on or before the 1st to the Sunday on or after the last day.
+  const lead = (month.getDay() + 6) % 7;
+  const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+  const start = new Date(month.getFullYear(), month.getMonth(), 1 - lead);
+  for (let i = 0; i < Math.ceil((lead + days) / 7) * 7; i++) {
     const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
     const key = dayKey(date);
     const cls = ['cal-day'];
@@ -577,16 +598,63 @@ function openNoteMenu(note, anchor, row) {
     closeNoteMenu();
     removeNote(note, row);
   });
-  node.append(edit, del);
+  // Background colour: a row of swatches; the current one is marked.
+  const colors = el('div', 'note-colors');
+  colors.setAttribute('role', 'group');
+  colors.setAttribute('aria-label', 'Колір фону');
+  const colorsHead = el('div', 'note-colors-head');
+  colorsHead.append(icon('palette'), el('span', 'mi-label', 'Колір фону'));
+  const swatches = el('div', 'note-swatches');
+  ['', ...NOTE_COLORS].forEach((color) => {
+    const sw = el('button', `bg-swatch${color ? '' : ' bg-swatch-none'}`);
+    sw.type = 'button';
+    if (color) sw.dataset.bg = color;
+    const label = color ? NOTE_COLOR_NAMES[color] : 'Без кольору';
+    sw.title = label;
+    sw.setAttribute('aria-label', label);
+    sw.setAttribute('aria-pressed', String((note.color || '') === color));
+    sw.addEventListener('click', () => {
+      closeNoteMenu();
+      chooseNoteColor(note.id, color);
+    });
+    swatches.append(sw);
+  });
+  colors.append(colorsHead, swatches);
+  node.append(edit, colors, del);
   document.body.append(node);
   const box = anchor.getBoundingClientRect();
   node.style.left = `${Math.max(8, Math.min(box.right - node.offsetWidth, window.innerWidth - node.offsetWidth - 8))}px`;
-  node.style.top = `${box.bottom + 4}px`;
+  // Opens upwards when there is no room below the button.
+  const below = box.bottom + 4 + node.offsetHeight <= window.innerHeight - 8;
+  node.style.top = `${below ? box.bottom + 4 : Math.max(8, box.top - 4 - node.offsetHeight)}px`;
   anchor.setAttribute('aria-expanded', 'true');
   noteMenu = { node, anchor };
   document.addEventListener('mousedown', outsideNoteMenu, true);
   document.addEventListener('keydown', noteMenuKey, true);
   edit.focus();
+}
+
+const NOTE_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'];
+const NOTE_COLOR_NAMES = {
+  red: 'Червоний', orange: 'Помаранчевий', yellow: 'Жовтий', green: 'Зелений',
+  blue: 'Синій', purple: 'Фіолетовий', gray: 'Сірий',
+};
+
+// Background colour from the ⋮ menu: shown at once, saved in the background.
+async function chooseNoteColor(id, color) {
+  const note = (state.myNotes || []).find((n) => n.id === id);
+  if (!note || (note.color || '') === color) return;
+  const before = note.color || '';
+  note.color = color;
+  renderMyNotes();
+  try {
+    await setNoteColor(id, color);
+  } catch (err) {
+    if (handleSessionError(err)) return;
+    note.color = before;
+    renderMyNotes();
+    setStatus($('my-status'), errorText(err), 'error');
+  }
 }
 
 // The eye button: public <-> private, saved at once.
@@ -653,8 +721,8 @@ const dayFormat = new Intl.DateTimeFormat('uk-UA', { dateStyle: 'long' });
 
 function renderMember(member) {
   // Your own entry is not a link: your profile opens from your name in the top bar.
-  const card = el(member.me ? 'div' : 'a', `card member${member.me ? ' member-self' : ''}`);
-  if (!member.me) card.href = routeHash('team', member.email);
+  const card = el('a', `card member${member.me ? ' member-self' : ''}`);
+  card.href = routeHash('team', member.id || member.email);
   const text = el('div', 'member-text');
   const name = el('p', 'member-name', member.name);
   text.append(name);
@@ -743,7 +811,7 @@ async function openProfile(email) {
   const status = $('profile-status');
 
   // Show what we already know while the full profile loads.
-  const known = (state.team || []).find((m) => m.email === email);
+  const known = (state.team || []).find((m) => m.id === email || m.email === email);
   if (known) {
     $('profile-card').replaceChildren(el('h2', 'profile-name', known.name));
   }
@@ -754,6 +822,7 @@ async function openProfile(email) {
     setStatus(status, '');
     state.profile = profile;
     renderProfile(profile.user, profile.notes);
+    showMargins(profile.user);
   } catch (err) {
     if (handleSessionError(err)) return;
     if (state.profileEmail !== email) return;
@@ -914,7 +983,7 @@ async function submitProfile(event) {
     setUserBox(state.user);
     $('welcome-title').textContent = `Привіт, ${user.name}!`;
     state.team = null;
-    if (state.profile && state.profileEmail === user.email) {
+    if (state.profile && state.profile.user.email === user.email) {
       state.profile = { ...state.profile, user };
       renderProfile(user, state.profile.notes);
     }
@@ -951,7 +1020,10 @@ function generalName() {
 function renderMyNotes() {
   const list = $('my-list');
   const notes = visibleNotes();
+  const form = $('note-editor');
+  if (form.parentNode === list) $('my-bar').after(form); // keep the open editor out of the rebuild
   list.replaceChildren(...notes.map(renderMyNote));
+  if (!form.hidden && state.editingId) placeEditor();
   if (state.myNotes && notes.length === 0) {
     list.append(el('p', 'empty muted',
       'Тут поки порожньо. Створіть нотатку або перетягніть сюди наявну за ⋮⋮.'));
@@ -1601,16 +1673,45 @@ function openEditor(note = null, statusText = '') {
   $('note-editor').dataset.initial = JSON.stringify(editorValues());
   setStatus($('editor-status'), statusText, statusText ? 'warn' : '');
   updateCounter();
-  $('note-editor').hidden = false;
   $('btn-new-note').hidden = true;
-  $('note-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const row = state.editingId && rowOf(state.editingId);
+  if (row) {
+    // Edit in place: the form takes the note's spot and the page stays where it was.
+    const top = row.getBoundingClientRect().top;
+    placeEditor();
+    $('note-editor').hidden = false;
+    window.scrollBy(0, $('note-editor').getBoundingClientRect().top - top);
+  } else {
+    placeEditor();
+    $('note-editor').hidden = false;
+    $('note-editor').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
   $('note-title').focus({ preventScroll: true });
+}
+
+function rowOf(id) {
+  return [...$('my-list').querySelectorAll('.note-row')].find((r) => r.dataset.id === id) || null;
+}
+
+// The editor form stands in place of the note being edited (that note is hidden meanwhile);
+// a new note is written at the top of the list.
+function placeEditor() {
+  const form = $('note-editor');
+  $('my-list').querySelectorAll('.note-row.editing').forEach((r) => r.classList.remove('editing'));
+  const row = state.editingId && rowOf(state.editingId);
+  if (row) {
+    row.classList.add('editing');
+    if (row.previousElementSibling !== form) row.before(form);
+  } else if ($('my-bar').nextElementSibling !== form) {
+    $('my-bar').after(form);
+  }
 }
 
 function closeEditor() {
   state.editingId = null;
   $('note-editor').hidden = true;
   $('btn-new-note').hidden = false;
+  placeEditor();
 }
 
 function editorValues() {
@@ -1784,6 +1885,11 @@ function restoreVersion() {
 // ---------- Start ----------
 
 function bindEvents() {
+  initMargins({
+    onSessionError: handleSessionError,
+    errorText,
+    setStatus: (text, kind) => setStatus($('profile-status'), text, kind),
+  });
   $('btn-other-account').addEventListener('click', handleSignOut);
   $('btn-retry').addEventListener('click', loadMe);
 
@@ -1818,7 +1924,6 @@ function bindEvents() {
   });
 
   $('btn-new-note').addEventListener('click', () => openEditor());
-  $('btn-reload-team').addEventListener('click', loadTeam);
   $('user-name').addEventListener('click', openProfileDialog);
   $('btn-avatar-upload').addEventListener('click', () => $('avatar-file').click());
   $('btn-avatar-reset').addEventListener('click', () => {
@@ -1832,9 +1937,6 @@ function bindEvents() {
   $('profile-dialog').addEventListener('cancel', (event) => {
     event.preventDefault(); // Esc: same checks as the Cancel button
     closeProfileDialog();
-  });
-  $('btn-reload-profile').addEventListener('click', () => {
-    if (state.profileEmail) openProfile(state.profileEmail);
   });
   $('btn-cancel-note').addEventListener('click', cancelEditor);
   $('note-editor').addEventListener('submit', submitEditor);

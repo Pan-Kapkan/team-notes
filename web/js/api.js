@@ -107,6 +107,11 @@ export function setNoteDeadline(id, deadline) {
   return call('setNoteDeadline', { id, deadline: deadline || '' });
 }
 
+// Background colour of an own note: 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'gray' | ''.
+export function setNoteColor(id, color) {
+  return call('setNoteColor', { id, color: color || '' });
+}
+
 // Own folders in their order: [{ id, name, created_at }].
 export function listFolders() {
   return call('listFolders');
@@ -160,8 +165,9 @@ export function listTeam() {
 
 // A member's profile and their PUBLIC notes only, newest first.
 // { user: { email, name, role, joined_at, position, bio, avatar, public_notes, me }, notes: [{ id, title, body, created_at, updated_at }] }
-export function getProfile(email) {
-  return call('getProfile', { email });
+// key: a member's public id (from me/listTeam) or, for old links, their email.
+export function getProfile(key) {
+  return call('getProfile', String(key).includes('@') ? { email: key } : { id: key });
 }
 
 // Updates the current user's own profile. Email and role cannot be changed.
@@ -171,4 +177,32 @@ export function updateProfile({ name, position, bio, avatar }) {
   const payload = { name, position, bio };
   if (avatar !== undefined) payload.avatar = avatar;
   return call('updateProfile', payload);
+}
+
+// ---------- Profile margins ----------
+// Marks (text, drawings, pictures) that colleagues leave on the side margins of a profile.
+// A mark: { id, kind: 'text'|'draw'|'image', data, side: 'left'|'right', x, y (0..1 of the margin),
+//   w (px), anonymous, author_name ('' when anonymous), mine, can_edit, can_move, can_delete }.
+
+// key: the profile owner's public id (or email).
+export function listMarks(key) {
+  return call('listMarks', String(key).includes('@') ? { email: key } : { id: key });
+}
+
+// Create (no id, `profile` = colleague's public id) or edit an own mark (with id; kind fixed).
+export function saveMark({ id, profile, kind, data, side, x, y, w, anonymous }) {
+  const payload = { kind, data, side, x, y, w, anonymous: Boolean(anonymous) };
+  if (id) payload.id = id;
+  else payload.profile = profile;
+  return call('saveMark', payload);
+}
+
+// Move a mark (its author or the profile owner).
+export function moveMark(id, { side, x, y }) {
+  return call('moveMark', { id, side, x, y });
+}
+
+// Delete a mark (its author or the profile owner).
+export function deleteMark(id) {
+  return call('deleteMark', { id });
 }

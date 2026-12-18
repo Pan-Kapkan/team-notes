@@ -259,6 +259,34 @@ function isValidDay_(value) {
   return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
 }
 
+/** Background colours a note may have ('' = none). The site picks the shades per theme. */
+var NOTE_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'];
+
+function noteColor_(value) {
+  var text = cellText_(value).trim();
+  return NOTE_COLORS.indexOf(text) === -1 ? '' : text;
+}
+
+/**
+ * Action `setNoteColor`: sets the background colour of the author's own note
+ * (one of NOTE_COLORS) or removes it (''). updated_at is not changed. Returns the note.
+ */
+function actionSetNoteColor_(user, payload) {
+  var id = payload && typeof payload.id === 'string' ? payload.id : '';
+  if (!id) throw apiError_('VALIDATION', 'Missing note id');
+  var color = payload.color === null || payload.color === undefined ? '' : payload.color;
+  if (typeof color !== 'string' || (color && NOTE_COLORS.indexOf(color) === -1)) {
+    throw apiError_('VALIDATION', 'Unknown colour');
+  }
+  return withLock_(function () {
+    ensureColumns_('Notes');
+    var row = findOwnNote_(user, id);
+    updateRow_('Notes', row._row, { color: color });
+    row.color = color;
+    return toMyNote_(row);
+  });
+}
+
 /** Deadline cell as 'YYYY-MM-DD' (a cell Sheets turned into a date is read back too). */
 function deadlineText_(value) {
   if (value instanceof Date) return Utilities.formatDate(value, Session.getScriptTimeZone(), 'yyyy-MM-dd');
@@ -341,6 +369,7 @@ function toMyNote_(row) {
     pinned: isTrue_(row.pinned),
     folder_id: cellText_(row.folder_id),
     deadline: deadlineText_(row.deadline),
+    color: noteColor_(row.color),
     created_at: cellText_(row.created_at),
     updated_at: cellText_(row.updated_at)
   };

@@ -6,9 +6,11 @@
 var SCHEMA = {
   Users: ['email', 'name', 'role', 'active', 'created_at', 'position', 'bio', 'avatar', 'general_folder'],
   Notes: ['id', 'author_email', 'title', 'body', 'visibility', 'created_at', 'updated_at', 'deleted',
-    'pinned', 'sort_order', 'folder_id', 'deadline'],
+    'pinned', 'sort_order', 'folder_id', 'deadline', 'color'],
   Folders: ['id', 'author_email', 'name', 'created_at', 'updated_at', 'deleted', 'sort_order'],
   NoteVersions: ['id', 'note_id', 'author_email', 'title', 'body', 'created_at'],
+  ProfileMarks: ['id', 'profile_email', 'author_email', 'anonymous', 'kind', 'data', 'side', 'x', 'y', 'w',
+    'created_at', 'updated_at', 'deleted'],
   Messages: ['id', 'from_email', 'to_email', 'body', 'created_at', 'read_at']
 };
 
