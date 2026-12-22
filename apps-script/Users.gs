@@ -49,7 +49,9 @@ function actionMe_(user) {
     bio: member.bio || '',
     avatar: avatar,
     general_folder: own ? cellText_(own.general_folder).trim() : '',
-    greeting: own ? cellText_(own.greeting).trim() : ''
+    greeting: own ? cellText_(own.greeting).trim() : '',
+    greeting_hidden: own ? isTrue_(own.greeting_hidden) : false,
+    palettes: own ? readPalettes_(own.palettes) : { note: [], text: [] }
   };
 }
 
@@ -243,7 +245,9 @@ function actionUpdateProfile_(user, payload) {
     var member = findMember_(user.email);
     member.public_notes = publicNoteCounts_()[user.email] || 0;
     member.me = true;
-    member.greeting = cellText_(findOwnUserRow_(user.email).greeting).trim();
+    var own = findOwnUserRow_(user.email);
+    member.greeting = cellText_(own.greeting).trim();
+    member.greeting_hidden = isTrue_(own.greeting_hidden);
     return member;
   });
 }
@@ -265,13 +269,18 @@ function validateProfile_(payload) {
     throw apiError_('VALIDATION', 'Bio is longer than ' + PROFILE_BIO_MAX + ' characters');
   }
   var fields = { name: name, bio: bio };
-  // Personal greeting above "My notes" ('' = the default «Привіт, <name>!»); omitted = unchanged.
-  if (payload.greeting !== undefined) {
+  // Greeting above "My notes": null = the default «Привіт, <name>!», '' = no greeting at all,
+  // text = the user's own phrase; omitted = unchanged.
+  if (payload.greeting === null) {
+    fields.greeting = '';
+    fields.greeting_hidden = false;
+  } else if (payload.greeting !== undefined) {
     var greeting = text(payload.greeting).replace(/\s+/g, ' ');
     if (greeting.length > PROFILE_GREETING_MAX) {
       throw apiError_('VALIDATION', 'Greeting is longer than ' + PROFILE_GREETING_MAX + ' characters');
     }
     fields.greeting = greeting;
+    fields.greeting_hidden = !greeting;
   }
   // The site no longer edits the position; an omitted field leaves the sheet value alone.
   if (payload.position !== undefined) fields.position = position;
@@ -301,4 +310,50 @@ function validateAvatar_(value, user) {
 function isGooglePictureUrl_(value) {
   return typeof value === 'string' && value.length <= 2000 &&
     /^https:\/\/[a-z0-9-]+\.googleusercontent\.com\/[^\s"'<>\\]+$/.test(value);
+}
+
+/**
+ * Own colours the user mixed in the colour picker, kept for next time:
+ * {note: [...], text: [...]}, up to 8 '#rrggbbaa' each (newest first).
+ */
+var PALETTE_SIZE = 8;
+var PALETTE_COLOR_RE = /^#[0-9a-f]{8}$/;
+
+function readPalettes_(value) {
+  var out = { note: [], text: [] };
+  try {
+    var parsed = JSON.parse(cellText_(value) || '{}');
+    ['note', 'text'].forEach(function (kind) {
+      if (Array.isArray(parsed[kind])) {
+        out[kind] = parsed[kind].filter(function (c) { return PALETTE_COLOR_RE.test(c); }).slice(0, PALETTE_SIZE);
+      }
+    });
+  } catch (err) {
+    // A broken cell means no saved colours.
+  }
+  return out;
+}
+
+/** Action `savePalettes`: {note, text} — replaces the user's saved colours. Returns them. */
+function actionSavePalettes_(user, payload) {
+  if (!payload || typeof payload !== 'object') throw apiError_('VALIDATION', 'Missing payload');
+  var palettes = {};
+  ['note', 'text'].forEach(function (kind) {
+    var list = payload[kind] === undefined ? [] : payload[kind];
+    if (!Array.isArray(list) || list.length > PALETTE_SIZE) {
+      throw apiError_('VALIDATION', kind + ' must be a list of up to ' + PALETTE_SIZE + ' colours');
+    }
+    palettes[kind] = list.map(function (c) {
+      var color = typeof c === 'string' ? c.trim().toLowerCase() : '';
+      if (!PALETTE_COLOR_RE.test(color)) throw apiError_('VALIDATION', 'Colours must look like #rrggbbaa');
+      return color;
+    });
+  });
+  return withLock_(function () {
+    ensureColumns_('Users');
+    var row = findOwnUserRow_(user.email);
+    if (!row) throw apiError_('FORBIDDEN', 'User is not allowed');
+    updateRow_('Users', row._row, { palettes: JSON.stringify(palettes) });
+    return palettes;
+  });
 }

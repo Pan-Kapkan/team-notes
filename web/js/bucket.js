@@ -7,6 +7,11 @@ const GAME = 'bucket';
 const COLUMNS = 7;
 const SPOTS = 7; // places along the ceiling where drops form
 const START_INTERVAL = 1650; // ms between drops at the start
+// Drops come more often over time, fast at first and then ever more slowly:
+// interval(t) = MIN + (START - MIN) * e^(-t / TAU). The start matches the old pace (×0.97 a drop).
+const MIN_INTERVAL = 520; // ms: the limit the pace approaches
+const INTERVAL_TAU = 38; // s
+const MAX_JUMP = 4; // a new drop falls at most this many columns away from the previous one
 const MIN_SIDE = 110; // px of free space right of the page column for the water and bucket
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -230,6 +235,21 @@ function hangY(p) {
   return BASE - 4 + p * 10.5;
 }
 
+// Lower outline of the gathering drop: a round bottom, with sides that run up into the water.
+function dropEdge(dx, p) {
+  const r = dropRadius(p);
+  const cy = hangY(p);
+  const u = Math.abs(dx) / r;
+  if (u < 1) return cy + r * Math.sqrt(1 - u * u);
+  return cy - (u - 1) * r * 2.4;
+}
+
+// Smooth maximum: like Math.max, but the corner where the two meet is rounded (k = radius, px).
+function softMax(p, q, k) {
+  const m = Math.max(p, q);
+  return m + k * Math.log(Math.exp((p - m) / k) + Math.exp((q - m) / k));
+}
+
 // Bottom edge of the water at x: slow waves, small sags at the seven spots, the growing drop.
 function surface(x, t) {
   const a = ambient;
@@ -242,9 +262,10 @@ function surface(x, t) {
   }
   if (a.point >= 0) {
     const dx = x - spotX(a.point);
-    if (a.phase === 'grow' || a.phase === 'rest') {
-      const width = 10 - 5 * a.amp;
-      y += Math.max(0, hangY(a.amp) - BASE - 1.5) * Math.exp(-(dx * dx) / (2 * width * width));
+    if ((a.phase === 'grow' || a.phase === 'rest') && a.amp > 0.01) {
+      // The drop grows out of the water as one smooth shape: a soft union of the water edge
+      // and the drop's round bottom, with a rounded join instead of a ball stuck to the edge.
+      y = softMax(y, dropEdge(dx, a.amp), 1.6);
     } else if (a.phase === 'recoil') {
       y += 4 * a.recoil * Math.exp(-(dx * dx) / 70);
     }
@@ -267,18 +288,10 @@ function drawAmbient(t) {
   // The water mass and the drop gathering under it: one shape, so it is all one colour.
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  for (let x = 0; x <= a.w; x += 2) ctx.lineTo(x, surface(x, t));
+  for (let x = 0; x <= a.w; x += 1) ctx.lineTo(x, surface(x, t));
   ctx.lineTo(a.w, 0);
   ctx.closePath();
-  if (a.phase === 'grow' && a.amp > 0.05) {
-    const r = dropRadius(a.amp);
-    const x = spotX(a.point);
-    const y = hangY(a.amp);
-    ctx.moveTo(x + r * 0.95, y);
-    // Same winding as the water outline, so where they overlap stays filled.
-    ctx.ellipse(x, y, r * 0.95, r * (1 + a.amp * 0.15), 0, 0, Math.PI * 2, true);
-  }
-  ctx.fill('nonzero');
+  ctx.fill();
 
   // The falling drop stretches as it speeds up.
   if (a.drop) {
@@ -422,7 +435,7 @@ function showMessage(kind, extra = {}) {
       el('p', 'muted', 'Одна крапля на підлозі — і ніхто до нас не прийде'),
       el('p', 'muted', '(кажуть, що коли рахунок досягне 10 000 очок, може з’явитись перший лід)'));
   } else {
-    box.append(el('h2', '', 'Ми підвели Сантьяго('), el('p', 'bg-sub', 'Знову ніхто не прийде'),
+    box.append(el('h2', '', 'Ми підвели Сантьяго('), el('p', 'bg-sub', 'Знову ніхто не прийде у FRACTAL HUB'),
       el('p', 'bg-final', `Рахунок: ${extra.score}`));
     if (extra.record) box.append(el('p', 'bg-record', 'Новий особистий рекорд!'));
   }
@@ -442,6 +455,7 @@ function startGame() {
   if (!game) return;
   Object.assign(game, {
     state: 'play', drops: [], splashes: [], score: 0, elapsed: 0, spawnIn: 600, interval: START_INTERVAL,
+    lastCol: Math.floor(COLUMNS / 2),
     bucket: Math.floor(COLUMNS / 2), last: performance.now(),
   });
   game.message.hidden = true;
@@ -464,12 +478,17 @@ function tick(now) {
 
   game.spawnIn -= dt * 1000;
   if (game.spawnIn <= 0) {
-    game.drops.push({ col: Math.floor(Math.random() * COLUMNS), y: -20 });
-    game.interval = Math.max(300, game.interval * 0.97);
+    const from = Math.max(0, game.lastCol - MAX_JUMP);
+    const to = Math.min(COLUMNS - 1, game.lastCol + MAX_JUMP);
+    const col = from + Math.floor(Math.random() * (to - from + 1));
+    game.lastCol = col;
+    game.drops.push({ col, y: -20 });
+    game.interval = MIN_INTERVAL + (START_INTERVAL - MIN_INTERVAL) * Math.exp(-game.elapsed / INTERVAL_TAU);
     game.spawnIn = game.interval;
   }
-  const speed = game.h * (0.42 + Math.min(0.6, game.elapsed * 0.012)); // px per second
-  const catchY = game.h - bucketSize().h * 0.85;
+  // Falling speed also grows quickly at first and then levels off.
+  const speed = game.h * (0.42 + 0.5 * (1 - Math.exp(-game.elapsed / 42))); // px per second
+  const catchY = bucketWaterY() - dropSize() * 1.2; // the drop's bottom reaches the water
   for (const drop of game.drops) {
     drop.y += speed * dt;
     if (!drop.done && drop.y >= catchY) {
@@ -485,7 +504,7 @@ function tick(now) {
   }
   game.drops = game.drops.filter((d) => !d.done);
   game.splashes.forEach((s) => { s.t += dt; });
-  game.splashes = game.splashes.filter((s) => s.t < 0.5);
+  game.splashes = game.splashes.filter((s) => s.t < (s.inBucket ? 0.6 : 0.5));
   game.scoreValue.textContent = String(Math.floor(game.score));
   game.levelValue.textContent = `Рівень ${level()}`;
   draw();
@@ -512,6 +531,16 @@ function bucketSize() {
   const colW = game.w / COLUMNS;
   const w = Math.min(colW * 0.86, 72);
   return { w, h: w * 0.94 };
+}
+
+function dropSize() {
+  return Math.min(11, game.w / COLUMNS / 5);
+}
+
+// The water surface inside the game bucket (its rim ellipse), see drawBucket.
+function bucketWaterY() {
+  const k = bucketSize().w / 46;
+  return game.h - 4 - (57 - 17) * k;
 }
 
 function colX(col) {
@@ -541,22 +570,57 @@ function draw() {
   ctx.fillRect(0, h - 4, w, 4);
   // Drops (tear shapes).
   ctx.fillStyle = water;
-  for (const d of game.drops) drawDrop(ctx, colX(d.col), d.y, Math.min(11, w / COLUMNS / 5));
-  // Splashes.
+  for (const d of game.drops) drawDrop(ctx, colX(d.col), d.y, dropSize());
+  // A drop on the floor: a ring that spreads out.
   for (const s of game.splashes) {
+    if (s.inBucket) continue;
     const p = s.t / 0.5;
     ctx.strokeStyle = water;
     ctx.globalAlpha = 1 - p;
     ctx.lineWidth = 2;
-    const y = s.inBucket ? h - bucketSize().h * 0.82 : h - 6;
     ctx.beginPath();
-    ctx.ellipse(colX(s.col), y, 6 + p * 22, 2 + p * 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(colX(s.col), h - 6, 6 + p * 22, 2 + p * 5, 0, 0, Math.PI * 2);
     ctx.stroke();
     ctx.globalAlpha = 1;
   }
-  // The bucket.
+  // The bucket, then the splashes in it on top: on the water surface, inside the rim.
   const b = bucketSize();
   drawBucket(ctx, colX(game.bucket), h - 4, b.w);
+  for (const s of game.splashes) if (s.inBucket) drawBucketSplash(ctx, colX(s.col), s.t / 0.6, b.w, water);
+}
+
+// Plop: rings spread over the water in the bucket (clipped to it) and two droplets jump up.
+function drawBucketSplash(ctx, cx, p, bw, water) {
+  const k = bw / 46;
+  const y = bucketWaterY();
+  const rx = 19 * k;
+  const ry = 3.2 * k;
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(cx, y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+  ctx.lineWidth = 1.2 * k;
+  [0, 0.25].forEach((delay) => {
+    const q = (p - delay) / (1 - delay);
+    if (q <= 0 || q >= 1) return;
+    ctx.globalAlpha = (1 - q) * 0.9;
+    ctx.beginPath();
+    ctx.ellipse(cx, y, rx * (0.15 + q * 0.85), ry * (0.15 + q * 0.85), 0, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+  ctx.restore();
+  if (p < 0.75) {
+    const q = p / 0.75;
+    ctx.fillStyle = water;
+    ctx.globalAlpha = 1 - q * 0.6;
+    [-1, 1].forEach((side) => {
+      ctx.beginPath();
+      ctx.arc(cx + side * (2 + q * 9) * k, y - 40 * (q - q * q) * k, 2.2 * k * (1 - q * 0.35), 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+  }
 }
 
 // A tear-shaped drop; `stretch` > 1 makes it longer (a fast drop).

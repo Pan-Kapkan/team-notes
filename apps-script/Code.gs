@@ -35,6 +35,7 @@ function getActions_() {
     listTeam: actionListTeam_,
     getProfile: actionGetProfile_,
     updateProfile: actionUpdateProfile_,
+    savePalettes: actionSavePalettes_,
     listMarks: actionListMarks_,
     saveMark: actionSaveMark_,
     moveMark: actionMoveMark_,

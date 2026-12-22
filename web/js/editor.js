@@ -3,9 +3,10 @@
 // The value is the plain-text markup from rich.js; the editor never reads or writes innerHTML.
 import {
   parseBlocks, blocksToMarkdown, listNumbers, parseInline, appendInline, inlineFromDom,
-  blockElement, safeHref, safeImageSrc, MAX_INDENT, TEXT_COLORS,
+  blockElement, safeHref, safeImageSrc, MAX_INDENT, TEXT_COLORS, isTextColor, paintColor,
 } from './rich.js';
 import { icon } from './icons.js';
+import { openColorPicker, rgbaOf } from './colorpicker.js';
 
 const ALLOWED_INLINE = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'DEL', 'CODE', 'A', 'BR', 'SPAN', 'IMG']);
 const IMG_ATTRS = ['src', 'alt', 'loading', 'decoding', 'referrerpolicy'];
@@ -67,7 +68,8 @@ const MENUS = {
   ],
 };
 
-export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
+// palette: { get() -> own text colours ['#rrggbbaa'], add(hex) } — the second row of the A menu.
+export function createRichEditor(host, { labelId, onInput, onHistory, palette } = {}) {
   const toolbar = document.createElement('div');
   toolbar.className = 'rich-toolbar';
   toolbar.setAttribute('role', 'toolbar');
@@ -199,6 +201,47 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
       none.textContent = 'A';
       none.addEventListener('click', () => { closeMenu(); applyColor(''); });
       node.append(none);
+      // Second row: own colours (up to 8) and «+» for a new one from the colour wheel.
+      const own = palette ? palette.get() : [];
+      own.forEach((hex) => {
+        const sw = document.createElement('button');
+        sw.type = 'button';
+        sw.className = 'swatch swatch-own';
+        sw.style.color = rgbaOf(hex);
+        sw.title = `Свій колір ${hex.slice(0, 7)}`;
+        sw.setAttribute('aria-label', sw.title);
+        sw.textContent = 'A';
+        sw.addEventListener('click', () => { closeMenu(); applyColor(hex); });
+        node.append(sw);
+      });
+      if (palette) {
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'swatch swatch-add';
+        add.title = 'Свій колір: колірне коло й прозорість';
+        add.setAttribute('aria-label', add.title);
+        add.append(icon('plus'));
+        add.addEventListener('click', () => {
+          const saved = selectionRange();
+          const keep = saved ? saved.cloneRange() : null;
+          closeMenu();
+          openColorPicker({
+            anchor: anchor,
+            title: 'Колір тексту',
+            initial: own[0] || '',
+            onPick: (hex) => {
+              if (keep) {
+                const sel = window.getSelection();
+                sel.removeAllRanges();
+                sel.addRange(keep);
+              }
+              palette.add(hex);
+              applyColor(hex);
+            },
+          });
+        });
+        node.append(add);
+      }
     } else if (name === 'emoji') {
       EMOJI.forEach((emoji) => {
         const e = document.createElement('button');
@@ -438,8 +481,9 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
       return;
     }
     const stray = Array.from(root.childNodes).some((n) => !(n.nodeType === Node.ELEMENT_NODE && n.classList.contains('blk')));
-    const messy = Array.from(root.querySelectorAll('.blk:not([data-type="hr"]) *')).some((n) => !ALLOWED_INLINE.has(n.tagName) || n.hasAttribute('style') || n.hasAttribute('class')
-      || (n.tagName === 'SPAN' && !n.dataset.caret && !TEXT_COLORS.includes(n.dataset.color) && n.dataset.weight !== 'semi')
+    const messy = Array.from(root.querySelectorAll('.blk:not([data-type="hr"]) *')).some((n) => !ALLOWED_INLINE.has(n.tagName) || n.hasAttribute('class')
+      || (n.hasAttribute('style') && !(n.tagName === 'SPAN' && isTextColor(n.dataset.color) && n.dataset.color.startsWith('#')))
+      || (n.tagName === 'SPAN' && !n.dataset.caret && !isTextColor(n.dataset.color) && n.dataset.weight !== 'semi')
       || (n.tagName === 'IMG' && !safeImageSrc(n.getAttribute('src'))));
     if (stray || messy) {
       const range = selectionRange();
@@ -482,11 +526,11 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
           if (!safeImageSrc(n.getAttribute('src'))) { n.remove(); return; }
           Array.from(n.attributes).forEach((a) => { if (!IMG_ATTRS.includes(a.name)) n.removeAttribute(a.name); });
         } else if (n.tagName === 'SPAN') {
-          const color = TEXT_COLORS.includes(n.dataset.color) ? n.dataset.color : '';
+          const color = isTextColor(n.dataset.color) ? n.dataset.color : '';
           const semi = n.dataset.weight === 'semi';
           if (!color && !semi) { n.replaceWith(...n.childNodes); return; }
           Array.from(n.attributes).forEach((a) => n.removeAttribute(a.name));
-          if (color) n.dataset.color = color;
+          if (color) { n.dataset.color = color; paintColor(n); }
           if (semi) n.dataset.weight = 'semi';
         } else if (n.tagName === 'A') {
           const href = safeHref(n.getAttribute('href'));
@@ -868,6 +912,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory } = {}) {
         if (color) {
           node = document.createElement('span');
           node.dataset[key] = color;
+          if (key === 'color') paintColor(node);
           node.append(fragment);
         } else {
           node = document.createElement('span');

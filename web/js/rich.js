@@ -96,7 +96,26 @@ const PUNCT = /[!-/:-@[-`{-~]/;
 
 // Text colours: a fixed palette, stored by name and drawn by CSS (so they suit both themes).
 export const TEXT_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'];
-const COLOR_OPEN = new RegExp(`^\\{(${TEXT_COLORS.join('|')})\\}`);
+const HEX_COLOR_RE = /^#[0-9a-f]{8}$/; // own colour from the picker: #rrggbbaa
+const COLOR_OPEN = new RegExp(`^\\{(${TEXT_COLORS.join('|')}|#[0-9a-fA-F]{8})\\}`);
+
+// A named colour or an own '#rrggbbaa'.
+export function isTextColor(value) {
+  return TEXT_COLORS.includes(value) || (typeof value === 'string' && HEX_COLOR_RE.test(value));
+}
+
+// Own colours are painted inline (named ones come from the CSS of [data-color]).
+export function paintColor(span) {
+  const value = span.dataset.color;
+  if (value && HEX_COLOR_RE.test(value)) {
+    const n = parseInt(value.slice(1, 7), 16);
+    const a = parseInt(value.slice(7, 9), 16) / 255;
+    span.style.color = `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${Math.round(a * 1000) / 1000})`;
+  } else {
+    span.style.removeProperty('color');
+    if (!span.getAttribute('style')) span.removeAttribute('style');
+  }
+}
 
 export function escapeInline(text) {
   return text
@@ -225,7 +244,7 @@ export function parseInline(s) {
         const from = i + open[0].length;
         const close = scan(s, from, (j) => (s.startsWith('{/}', j) ? j : undefined));
         if (close > from) {
-          push({ t: 'color', color: open[1], c: parseInline(s.slice(from, close)) });
+          push({ t: 'color', color: open[1].toLowerCase(), c: parseInline(s.slice(from, close)) });
           i = close + 3;
           continue;
         }
@@ -284,6 +303,7 @@ export function appendInline(parent, nodes) {
     } else if (node.t === 'color') {
       const span = document.createElement('span');
       span.dataset.color = node.color;
+      paintColor(span);
       appendInline(span, node.c);
       parent.append(span);
     } else if (node.t === 'img') {
@@ -338,10 +358,10 @@ export function inlineFromDom(node) {
       if (src) out += `![${alt}](${src})`;
       return;
     }
-    if (tag === 'SPAN' && (TEXT_COLORS.includes(child.dataset.color) || child.dataset.weight === 'semi')) {
+    if (tag === 'SPAN' && (isTextColor(child.dataset.color) || child.dataset.weight === 'semi')) {
       let text = inner();
       if (child.dataset.weight === 'semi') text = wrap('^^', text);
-      if (TEXT_COLORS.includes(child.dataset.color) && text.trim()) text = `{${child.dataset.color}}${text}{/}`;
+      if (isTextColor(child.dataset.color) && text.trim()) text = `{${child.dataset.color}}${text}{/}`;
       out += text;
       return;
     }
