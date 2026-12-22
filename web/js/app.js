@@ -439,7 +439,7 @@ function deadlineControl(note) {
   const wrap = el('div', 'deadline');
   const today = dayKey(new Date());
   if (note.deadline) {
-    const label = el('button', `deadline-date${note.deadline < today ? ' overdue' : note.deadline === today ? ' today' : ''}`,
+    const label = el('button', `deadline-date${note.deadline < today ? ' overdue' : note.deadline === today ? ' today' : ' future'}`,
       deadlineLabel(note.deadline));
     label.type = 'button';
     label.title = note.deadline < today ? 'Дедлайн минув' : 'Дедлайн';
@@ -687,6 +687,8 @@ function openNoteMenu(note, anchor, row) {
   colors.append(swatches, own);
   node.append(pin, colorsHead, colors, del);
   document.body.append(node);
+  // The width is fixed while closed, so opening «Колір фону» does not widen the menu.
+  node.style.width = `${node.offsetWidth}px`;
   const box = anchor.getBoundingClientRect();
   const position = () => {
     node.style.left = `${Math.max(8, Math.min(box.right - node.offsetWidth, window.innerWidth - node.offsetWidth - 8))}px`;
@@ -861,6 +863,7 @@ function renderTeam() {
 }
 
 function showTeamList() {
+  document.body.classList.remove('profile-open');
   $('team-list-view').hidden = false;
   $('profile-view').hidden = true;
   if (state.team) renderTeam();
@@ -913,7 +916,7 @@ function renderProfileNotes() {
   if (!tabs.some((t) => t.id === state.profileFolder)) state.profileFolder = tabs.length ? tabs[0].id : '';
 
   const nav = $('profile-folders');
-  nav.hidden = tabs.length === 0;
+  $('profile-bar').hidden = tabs.length === 0;
   nav.replaceChildren(...tabs.map((t) => {
     const tab = el('button', 'tab folder-tab');
     tab.type = 'button';
@@ -929,8 +932,16 @@ function renderProfileNotes() {
   }));
 
   const list = $('profile-notes');
-  const shown = notes.filter((n) => (n.folder_id || '') === state.profileFolder);
-  list.replaceChildren(...shown.map(renderProfileNote));
+  // The viewer's own view and sorting; the owner's order stays as it is.
+  const shown = sortedForView(notes.filter((n) => (n.folder_id || '') === state.profileFolder));
+  const grid = state.view === 'grid';
+  list.classList.toggle('grid', grid);
+  const cards = shown.map(renderProfileNote);
+  if (grid && cards.length) layoutGrid(list, cards);
+  else {
+    list.replaceChildren(...cards);
+    delete list.dataset.cols;
+  }
   if (notes.length === 0) {
     list.append(el('p', 'empty muted', profile.user.me
       ? 'У вас поки немає публічних нотаток.'
@@ -944,7 +955,8 @@ async function openProfile(email) {
   $('profile-view').hidden = false;
   $('profile-card').replaceChildren();
   $('profile-notes').replaceChildren();
-  $('profile-folders').hidden = true;
+  $('profile-bar').hidden = true;
+  document.body.classList.add('profile-open');
   state.profileFolder = '';
   const status = $('profile-status');
 
@@ -1238,7 +1250,10 @@ function compareNotes(a, b) {
 
 // Notes of the open folder as shown: own order, or sorted (pinned first in both cases).
 function displayNotes() {
-  const notes = visibleNotes();
+  return sortedForView(visibleNotes());
+}
+
+function sortedForView(notes) {
   if (!state.sort) return notes;
   const pinned = notes.filter((n) => n.pinned).sort(compareNotes);
   const rest = notes.filter((n) => !n.pinned).sort(compareNotes);
@@ -1267,10 +1282,15 @@ function layoutGrid(list, rows) {
 let gridTimer = null;
 
 function relayoutGrid() {
-  if (state.view !== 'grid' || state.tab !== 'my' || !state.myNotes) return;
-  const list = $('my-list');
+  if (state.view !== 'grid') return;
+  const mine = state.tab === 'my' && state.myNotes;
+  const profile = state.tab === 'team' && state.profile && !$('profile-view').hidden;
+  if (!mine && !profile) return;
+  const list = $(mine ? 'my-list' : 'profile-notes');
   const cols = Math.max(1, Math.min(GRID_MAX_COLS, Math.floor((list.clientWidth + 12) / (GRID_MIN_COL + 12))));
-  if (String(cols) !== list.dataset.cols) renderMyNotes();
+  if (String(cols) === list.dataset.cols) return;
+  if (mine) renderMyNotes();
+  else renderProfileNotes();
 }
 
 function setView(view) {
@@ -1278,7 +1298,7 @@ function setView(view) {
   state.view = view;
   storeValue(VIEW_KEY, view);
   applyViewWidth();
-  renderMyNotes();
+  renderShownNotes();
 }
 
 // The grid gets a wider page column; the water and the bucket follow it.
@@ -1290,43 +1310,61 @@ function applyViewWidth() {
 function setSort(sort) {
   state.sort = state.sort === sort ? '' : sort; // the same choice again turns sorting off
   storeValue(SORT_KEY, state.sort);
-  renderMyNotes();
+  renderShownNotes();
 }
 
+// The same buttons sit on «Мої нотатки» and on profiles: one choice for all pages.
 function renderViewTools() {
-  const sortBtn = $('btn-sort');
-  sortBtn.replaceChildren(icon('sort'), el('span', 'view-btn-label', state.sort ? SORTS[state.sort].short : 'Сортування'));
-  sortBtn.classList.toggle('active', Boolean(state.sort));
-  sortBtn.title = state.sort ? `${SORTS[state.sort].label}. Натисніть ще раз на нього в меню, щоб повернути свій порядок` : 'Сортування';
-  $('btn-view-list').classList.toggle('active', state.view === 'list');
-  $('btn-view-grid').classList.toggle('active', state.view === 'grid');
-  $('btn-view-list').setAttribute('aria-pressed', String(state.view === 'list'));
-  $('btn-view-grid').setAttribute('aria-pressed', String(state.view === 'grid'));
+  document.querySelectorAll('.sort-btn').forEach((sortBtn) => {
+    sortBtn.replaceChildren(icon('sort'), el('span', 'view-btn-label', state.sort ? SORTS[state.sort].short : 'Сортування'));
+    sortBtn.classList.toggle('active', Boolean(state.sort));
+    sortBtn.title = state.sort ? `${SORTS[state.sort].label}. Натисніть ще раз на нього в меню, щоб повернути свій порядок` : 'Сортування';
+  });
+  document.querySelectorAll('.view-list-btn, .view-grid-btn').forEach((btn) => {
+    const active = btn.classList.contains('view-grid-btn') ? state.view === 'grid' : state.view === 'list';
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
+// Re-render the notes of the page that is open (own notes or a profile).
+function renderShownNotes() {
+  if (state.tab === 'my') renderMyNotes();
+  else if (state.profile && !$('profile-view').hidden) renderProfileNotes();
+  renderViewTools();
 }
 
 let sortMenu = null;
+let sortAnchor = null;
 
 function closeSortMenu() {
   if (!sortMenu) return;
   sortMenu.remove();
   sortMenu = null;
-  $('btn-sort').setAttribute('aria-expanded', 'false');
+  sortAnchor.setAttribute('aria-expanded', 'false');
   document.removeEventListener('mousedown', outsideSortMenu, true);
   document.removeEventListener('keydown', sortMenuKey, true);
 }
 
 function outsideSortMenu(event) {
-  if (sortMenu && !sortMenu.contains(event.target) && !$('btn-sort').contains(event.target)) closeSortMenu();
+  if (sortMenu && !sortMenu.contains(event.target) && !sortAnchor.contains(event.target)) closeSortMenu();
 }
 
 function sortMenuKey(event) {
   if (event.key !== 'Escape') return;
+  const anchor = sortAnchor;
   closeSortMenu();
-  $('btn-sort').focus();
+  anchor.focus();
 }
 
-function toggleSortMenu() {
-  if (sortMenu) { closeSortMenu(); return; }
+function toggleSortMenu(event) {
+  const anchor = event.currentTarget;
+  if (sortMenu) {
+    const same = sortAnchor === anchor;
+    closeSortMenu();
+    if (same) return;
+  }
+  sortAnchor = anchor;
   const node = el('div', 'tb-menu sort-menu');
   node.setAttribute('role', 'menu');
   Object.entries(SORTS).forEach(([key, info]) => {
@@ -1342,11 +1380,11 @@ function toggleSortMenu() {
     ? 'Ще раз на обране — повернути свій порядок'
     : 'Ваш порядок збережеться'));
   document.body.append(node);
-  const box = $('btn-sort').getBoundingClientRect();
+  const box = anchor.getBoundingClientRect();
   node.style.left = `${Math.max(8, Math.min(box.right - node.offsetWidth, window.innerWidth - node.offsetWidth - 8))}px`;
   node.style.top = `${box.bottom + 4}px`;
   sortMenu = node;
-  $('btn-sort').setAttribute('aria-expanded', 'true');
+  anchor.setAttribute('aria-expanded', 'true');
   document.addEventListener('mousedown', outsideSortMenu, true);
   document.addEventListener('keydown', sortMenuKey, true);
   node.querySelector('.tb-menu-item')?.focus();
@@ -2291,11 +2329,16 @@ function bindEvents() {
   });
 
   $('btn-new-note').addEventListener('click', () => openEditor());
-  $('btn-sort').addEventListener('click', toggleSortMenu);
-  $('btn-view-list').replaceChildren(icon('rows'));
-  $('btn-view-grid').replaceChildren(icon('grid'));
-  $('btn-view-list').addEventListener('click', () => setView('list'));
-  $('btn-view-grid').addEventListener('click', () => setView('grid'));
+  document.querySelectorAll('.sort-btn').forEach((btn) => btn.addEventListener('click', toggleSortMenu));
+  document.querySelectorAll('.view-list-btn').forEach((btn) => {
+    btn.replaceChildren(icon('rows'));
+    btn.addEventListener('click', () => setView('list'));
+  });
+  document.querySelectorAll('.view-grid-btn').forEach((btn) => {
+    btn.replaceChildren(icon('grid'));
+    btn.addEventListener('click', () => setView('grid'));
+  });
+  renderViewTools();
   document.body.classList.toggle('notes-grid', state.view === 'grid');
   window.addEventListener('resize', () => {
     clearTimeout(gridTimer);

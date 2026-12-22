@@ -411,29 +411,40 @@ function closeGame() {
   if (g.focusBefore && g.focusBefore.focus) g.focusBefore.focus();
 }
 
+// The field has one size for everyone, so the game looks and plays the same on any screen.
+// When the window is too small, the whole field (canvas and text) shrinks in proportion.
+const FIELD_W = 658;
+const FIELD_H = 706;
+const PANEL_W = 240;
+
 function layoutGame() {
   const column = document.querySelector('main.container');
   const topbar = document.getElementById('topbar');
   const top = (topbar ? topbar.getBoundingClientRect().bottom : 0) + 16;
-  const rect = column.getBoundingClientRect();
-  const left = rect.left + 16;
-  const width = Math.max(260, rect.width - 32);
-  const height = Math.max(260, window.innerHeight - top - 16);
-  Object.assign(game.field.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
-  const side = window.innerWidth - rect.right;
-  game.panel.classList.toggle('inside', side < 200);
-  if (side >= 200) {
-    Object.assign(game.panel.style, { left: `${rect.right + 8}px`, top: `${top}px`, width: `${Math.min(260, side - 24)}px`, right: '' });
+  const rect = column ? column.getBoundingClientRect() : { left: 0, right: window.innerWidth, width: window.innerWidth };
+  const scale = Math.min(1, (window.innerHeight - top - 16) / FIELD_H, (window.innerWidth - 16) / FIELD_W);
+  const w = FIELD_W * scale;
+  const h = FIELD_H * scale;
+  const center = rect.left + rect.width / 2;
+  const left = Math.max(8, Math.min(center - w / 2, window.innerWidth - w - 8));
+  // zoom scales the element's own left/top too, so they are given in unzoomed units
+  Object.assign(game.field.style, {
+    zoom: String(scale), left: `${left / scale}px`, top: `${top / scale}px`, width: `${FIELD_W}px`, height: `${FIELD_H}px`,
+  });
+  const side = window.innerWidth - (left + w);
+  game.panel.classList.toggle('inside', side < PANEL_W - 40);
+  if (side >= PANEL_W - 40) {
+    Object.assign(game.panel.style, { left: `${left + w + 12}px`, top: `${top}px`, width: `${Math.min(PANEL_W, side - 24)}px`, right: '' });
   } else {
-    Object.assign(game.panel.style, { left: '', right: `${window.innerWidth - (left + width) + 12}px`, top: `${top + 12}px`, width: '190px' });
+    Object.assign(game.panel.style, { left: '', right: `${window.innerWidth - (left + w) + 12}px`, top: `${top + 12}px`, width: '190px' });
   }
-  const dpr = window.devicePixelRatio || 1;
-  game.canvas.width = Math.round(width * dpr);
-  game.canvas.height = Math.round(height * dpr);
-  game.canvas.style.width = `${width}px`;
-  game.canvas.style.height = `${height}px`;
-  game.w = width;
-  game.h = height;
+  const dpr = (window.devicePixelRatio || 1) * scale;
+  game.canvas.width = Math.round(FIELD_W * dpr);
+  game.canvas.height = Math.round(FIELD_H * dpr);
+  game.canvas.style.width = `${FIELD_W}px`;
+  game.canvas.style.height = `${FIELD_H}px`;
+  game.w = FIELD_W;
+  game.h = FIELD_H;
   game.dpr = dpr;
   draw();
 }
