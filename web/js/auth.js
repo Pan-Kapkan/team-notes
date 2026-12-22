@@ -1,16 +1,40 @@
-// Google Identity Services (GIS) sign-in and ID token storage.
-// The ID token lives ~1 hour. We keep it in localStorage until it expires and
-// ask GIS for a fresh one silently (auto_select) when the API rejects it.
+// Who is signed in on this device.
+// Google confirms the email once; the server then gives this browser a session token
+// (see api.js, signIn), which is kept here until the person signs out or it expires.
+// Google Identity Services (GIS) is needed only when there is no session.
 import { CONFIG } from './config.js';
 
-const STORAGE_KEY = 'tn_id_token';
+const SESSION_KEY = 'tn_session';
+const OLD_TOKEN_KEY = 'tn_id_token'; // Google ID token kept by earlier versions of the site
 const EXPIRY_MARGIN_MS = 60 * 1000; // treat tokens as expired 1 min early
 const GIS_LOAD_TIMEOUT_MS = 10000;
-const SILENT_REFRESH_TIMEOUT_MS = 8000;
 
-let initialized = false;
+let session = null; // also kept in memory, for browsers that block localStorage
+let idToken = null; // the latest Google ID token, never stored
+let initializing = null;
 let onSignedIn = null;
-let pendingRefresh = null; // { resolve, reject, timer }
+
+// ---------- Session ----------
+
+export function getSession() {
+  try {
+    return localStorage.getItem(SESSION_KEY) || session;
+  } catch (err) {
+    return session;
+  }
+}
+
+export function setSession(token) {
+  session = token || null;
+  try {
+    if (session) localStorage.setItem(SESSION_KEY, session);
+    else localStorage.removeItem(SESSION_KEY);
+  } catch (err) {
+    // Storage is blocked: the session lasts until the page is closed.
+  }
+}
+
+// ---------- Google sign-in ----------
 
 // Reads the payload of a JWT (no verification: the server verifies the token).
 function decodeJwtPayload(token) {
@@ -43,41 +67,29 @@ function waitForGis() {
 }
 
 function handleCredential(response) {
-  const token = response?.credential;
-  if (!token) return;
-  localStorage.setItem(STORAGE_KEY, token);
-  if (pendingRefresh) {
-    clearTimeout(pendingRefresh.timer);
-    pendingRefresh.resolve(token);
-    pendingRefresh = null;
-    return;
-  }
-  if (onSignedIn) onSignedIn(token);
-}
-
-function failPendingRefresh() {
-  if (!pendingRefresh) return;
-  clearTimeout(pendingRefresh.timer);
-  pendingRefresh.reject(new Error('Silent sign-in failed'));
-  pendingRefresh = null;
+  if (!response?.credential) return;
+  idToken = response.credential;
+  if (onSignedIn) onSignedIn();
 }
 
 /**
- * Loads GIS and sets it up once. `callback(token)` runs after an interactive sign-in.
+ * Loads GIS and sets it up once. `callback()` runs after a sign-in with Google.
  */
-export async function initAuth(callback) {
+export function initAuth(callback) {
   onSignedIn = callback;
-  const gis = await waitForGis();
-  if (!initialized) {
-    gis.initialize({
-      client_id: CONFIG.GOOGLE_CLIENT_ID,
-      callback: handleCredential,
-      auto_select: true,
-      cancel_on_tap_outside: true,
-      use_fedcm_for_prompt: true,
+  if (!initializing) {
+    initializing = waitForGis().then((gis) => {
+      gis.initialize({
+        client_id: CONFIG.GOOGLE_CLIENT_ID,
+        callback: handleCredential,
+        auto_select: true,
+        cancel_on_tap_outside: true,
+        use_fedcm_for_prompt: true,
+      });
     });
-    initialized = true;
+    initializing.catch(() => { initializing = null; }); // may be tried again
   }
+  return initializing;
 }
 
 /** Draws the official "Sign in with Google" button into the element. */
@@ -94,56 +106,38 @@ export function renderSignInButton(element) {
 
 /** Shows Google One Tap (signs returning users in automatically). */
 export function promptOneTap() {
-  if (initialized) window.google.accounts.id.prompt();
+  window.google.accounts.id.prompt();
 }
 
-/** Current ID token, or null if missing or expired. */
+/** A Google ID token that can still be exchanged for a session, or null. */
 export function getIdToken() {
-  const token = localStorage.getItem(STORAGE_KEY);
-  if (isFresh(token)) return token;
-  if (token) localStorage.removeItem(STORAGE_KEY);
-  return null;
-}
-
-export function isSignedIn() {
-  return getIdToken() !== null;
-}
-
-/** Email and name from the stored token, for display only (never trusted by the server). */
-export function getTokenProfile() {
-  const token = localStorage.getItem(STORAGE_KEY);
-  const payload = token && decodeJwtPayload(token);
-  return payload ? { email: payload.email || '', name: payload.name || '' } : null;
-}
-
-/**
- * Tries to get a fresh token without user action (auto_select One Tap).
- * Resolves with the token or rejects if Google needs the user to click.
- */
-export function refreshIdToken() {
-  if (!initialized) return Promise.reject(new Error('Auth is not initialized'));
-  if (pendingRefresh) return pendingRefresh.promise;
-  localStorage.removeItem(STORAGE_KEY);
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  pendingRefresh = {
-    promise,
-    resolve,
-    reject,
-    timer: setTimeout(failPendingRefresh, SILENT_REFRESH_TIMEOUT_MS),
-  };
-  window.google.accounts.id.prompt((notification) => {
-    if (notification.isSkippedMoment?.() || notification.isNotDisplayed?.()) {
-      failPendingRefresh();
+  if (!idToken) {
+    // People signed in before sessions existed move over without another Google window.
+    try {
+      idToken = localStorage.getItem(OLD_TOKEN_KEY);
+      localStorage.removeItem(OLD_TOKEN_KEY);
+    } catch (err) {
+      idToken = null;
     }
-  });
-  return promise;
+  }
+  if (!isFresh(idToken)) idToken = null;
+  return idToken;
 }
 
-/** Forgets the token and stops automatic sign-in on this device. */
+/** Email of the Google account, for display only (never trusted by the server). */
+export function getTokenEmail() {
+  const payload = idToken && decodeJwtPayload(idToken);
+  return (payload && payload.email) || '';
+}
+
+/** Forgets the session and stops automatic sign-in on this device. */
 export function signOut() {
-  localStorage.removeItem(STORAGE_KEY);
-  failPendingRefresh();
+  setSession(null);
+  idToken = null;
+  try {
+    localStorage.removeItem(OLD_TOKEN_KEY);
+  } catch (err) {
+    // Nothing stored.
+  }
   if (window.google?.accounts?.id) window.google.accounts.id.disableAutoSelect();
 }
