@@ -1009,6 +1009,7 @@ body[data-tab="team"].profile-open.notes-grid main.container { max-width: 1008px
 /* View tools next to «+ Нова нотатка»: sorting and list / grid */
 .view-tools { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
 .view-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.view-btn[hidden] { display: none; }
 .view-btn {
   display: inline-flex; align-items: center; gap: 0.35rem; height: 2.1rem; padding: 0 0.55rem;
   border: 0; background: transparent; color: var(--icon); font: inherit; font-size: 0.88rem; cursor: pointer;

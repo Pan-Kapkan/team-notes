@@ -885,6 +885,17 @@ async function loadTeam() {
   }
 }
 
+// Own profile: deadlines come from the own notes (the server never sends deadlines in a
+// profile), so sorting by deadline works there too.
+async function withOwnDeadlines(profile) {
+  let own = state.myNotes;
+  if (!own) {
+    try { own = await listMyNotes(); } catch (err) { return profile; }
+  }
+  const byId = new Map(own.map((n) => [n.id, n.deadline || '']));
+  return { ...profile, notes: (profile.notes || []).map((n) => ({ ...n, deadline: byId.get(n.id) || '' })) };
+}
+
 // A profile as colleagues see it: avatar, name, about; then public notes by folder.
 function renderProfile(profile) {
   const { user } = profile;
@@ -933,7 +944,10 @@ function renderProfileNotes() {
 
   const list = $('profile-notes');
   // The viewer's own view and sorting; the owner's order stays as it is.
-  const shown = sortedForView(notes.filter((n) => (n.folder_id || '') === state.profileFolder));
+  // Sorting only on own pages: a colleague's profile keeps its owner's order.
+  const inFolder = notes.filter((n) => (n.folder_id || '') === state.profileFolder);
+  const shown = profile.user.me ? sortedForView(inFolder) : inFolder;
+  $('profile-bar').querySelector('.sort-btn').hidden = !profile.user.me;
   const grid = state.view === 'grid';
   list.classList.toggle('grid', grid);
   const cards = shown.map(renderProfileNote);
@@ -967,8 +981,10 @@ async function openProfile(email) {
   }
   setStatus(status, 'Завантаження…');
   try {
-    const profile = await getProfile(email);
+    let profile = await getProfile(email);
     if (state.profileEmail !== email) return; // user opened something else
+    if (profile.user.me) profile = await withOwnDeadlines(profile);
+    if (state.profileEmail !== email) return;
     setStatus(status, '');
     state.profile = profile;
     renderProfile(profile);
@@ -1214,9 +1230,9 @@ function renderMyNotes() {
 // Sorting only changes what is shown: the own order (sort_order) is kept, so turning
 // the sorting off brings it back. Pinned notes stay on top either way.
 const SORTS = {
-  deadline: { label: 'За дедлайном', short: 'Дедлайн' },
-  color: { label: 'За кольором', short: 'Колір' },
-  created: { label: 'За датою запису', short: 'Дата' },
+  deadline: { label: 'За дедлайном' },
+  color: { label: 'За кольором' },
+  created: { label: 'За датою запису' },
 };
 
 function colorRank(color) {
@@ -1316,7 +1332,7 @@ function setSort(sort) {
 // The same buttons sit on «Мої нотатки» and on profiles: one choice for all pages.
 function renderViewTools() {
   document.querySelectorAll('.sort-btn').forEach((sortBtn) => {
-    sortBtn.replaceChildren(icon('sort'), el('span', 'view-btn-label', state.sort ? SORTS[state.sort].short : 'Сортування'));
+    sortBtn.replaceChildren(icon('sort'), el('span', 'view-btn-label', state.sort ? SORTS[state.sort].label : 'Сортування'));
     sortBtn.classList.toggle('active', Boolean(state.sort));
     sortBtn.title = state.sort ? `${SORTS[state.sort].label}. Натисніть ще раз на нього в меню, щоб повернути свій порядок` : 'Сортування';
   });
@@ -1376,9 +1392,7 @@ function toggleSortMenu(event) {
     item.addEventListener('click', () => { closeSortMenu(); setSort(key); });
     node.append(item);
   });
-  node.append(el('p', 'sort-hint muted', state.sort
-    ? 'Ще раз на обране — повернути свій порядок'
-    : 'Ваш порядок збережеться'));
+  if (state.sort) node.append(el('p', 'sort-hint muted', 'Приберіть сортування, щоб повернути свій порядок'));
   document.body.append(node);
   const box = anchor.getBoundingClientRect();
   node.style.left = `${Math.max(8, Math.min(box.right - node.offsetWidth, window.innerWidth - node.offsetWidth - 8))}px`;
