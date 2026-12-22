@@ -77,10 +77,14 @@ export function initBucket(options) {
   bucket.setAttribute('aria-label', 'Допомогти Сантьяго: мінігра «Відро»');
   bucket.append(bucketSvg('bucket-svg'));
   bucket.addEventListener('click', openGame);
-  layer.append(canvas, bucket);
+  // In front of the bucket: the plop on its water (the same as in the game).
+  const front = document.createElement('canvas');
+  front.className = 'rain-canvas rain-front';
+  front.setAttribute('aria-hidden', 'true');
+  layer.append(canvas, bucket, front);
   document.body.append(layer);
   ambient = {
-    layer, canvas, bucket, visible: false, raf: 0, last: 0, w: 0, h: 0, dpr: 1,
+    layer, canvas, front, bucket, visible: false, raf: 0, last: 0, w: 0, h: 0, dpr: 1,
     point: -1, phase: 'rest', phaseT: 0, growFor: 4, restFor: 1.5, amp: 0, recoil: 0,
     drop: null, splashes: [], seeds: Array.from({ length: SPOTS }, () => Math.random() * Math.PI * 2),
   };
@@ -123,6 +127,10 @@ function layoutAmbient() {
   a.canvas.height = Math.round(a.h * dpr);
   a.canvas.style.width = `${a.w}px`;
   a.canvas.style.height = `${a.h}px`;
+  a.front.width = a.canvas.width;
+  a.front.height = a.canvas.height;
+  a.front.style.width = a.canvas.style.width;
+  a.front.style.height = a.canvas.style.height;
   if (a.point < 0) a.point = Math.floor(Math.random() * SPOTS);
   a.last = performance.now();
   if (reduceMotion()) drawAmbient(a.last / 1000);
@@ -211,15 +219,10 @@ function stepAmbient(dt) {
     if (d.y + d.r >= bottom) {
       a.splashes.push({ x: d.x, y: bottom, t: 0, floor: !inBucket });
       a.drop = null;
-      if (inBucket) {
-        a.bucket.classList.remove('splash');
-        void a.bucket.offsetWidth; // restart the ripple animation
-        a.bucket.classList.add('splash');
-      }
     }
   }
   a.splashes.forEach((sp) => { sp.t += dt; });
-  a.splashes = a.splashes.filter((sp) => sp.t < (sp.floor ? 1.6 : 0.45));
+  a.splashes = a.splashes.filter((sp) => sp.t < (sp.floor ? 1.6 : PLOP_TIME));
 }
 
 const BASE = 5.6; // thickness of the water under the ceiling, px
@@ -300,8 +303,18 @@ function drawAmbient(t) {
     drawDrop(ctx, d.x, d.y, d.r / Math.sqrt(stretch), stretch);
   }
 
-  // Splashes: in the bucket a few droplets; on the floor droplets and a small puddle that dries.
+  // In the bucket: the plop from the game, drawn in front of the bucket.
+  const front = a.front.getContext('2d');
+  front.setTransform(a.dpr, 0, 0, a.dpr, 0, 0);
+  front.clearRect(0, 0, a.w, a.h);
+  const k = (a.bucket.offsetWidth || 56) / 60; // the bucket's SVG is 60 units wide
   a.splashes.forEach((sp) => {
+    if (!sp.floor) drawBucketSplash(front, bucketX(), bucketMouthY(), k, sp.t / PLOP_TIME, water);
+  });
+
+  // On the floor: droplets and a small puddle that dries.
+  a.splashes.forEach((sp) => {
+    if (!sp.floor) return;
     const p = Math.min(1, sp.t / 0.45);
     if (p < 1) {
       ctx.fillStyle = withAlpha(water, WATER_ALPHA * (1 - p));
@@ -313,7 +326,7 @@ function drawAmbient(t) {
         ctx.fill();
       });
     }
-    if (sp.floor) {
+    {
       const q = sp.t / 1.6;
       ctx.fillStyle = withAlpha(water, WATER_ALPHA * 0.8 * (1 - q));
       ctx.beginPath();
@@ -504,7 +517,7 @@ function tick(now) {
   }
   game.drops = game.drops.filter((d) => !d.done);
   game.splashes.forEach((s) => { s.t += dt; });
-  game.splashes = game.splashes.filter((s) => s.t < (s.inBucket ? 0.6 : 0.5));
+  game.splashes = game.splashes.filter((s) => s.t < (s.inBucket ? PLOP_TIME : 0.5));
   game.scoreValue.textContent = String(Math.floor(game.score));
   game.levelValue.textContent = `Рівень ${level()}`;
   draw();
@@ -586,13 +599,16 @@ function draw() {
   // The bucket, then the splashes in it on top: on the water surface, inside the rim.
   const b = bucketSize();
   drawBucket(ctx, colX(game.bucket), h - 4, b.w);
-  for (const s of game.splashes) if (s.inBucket) drawBucketSplash(ctx, colX(s.col), s.t / 0.6, b.w, water);
+  for (const s of game.splashes) {
+    if (s.inBucket) drawBucketSplash(ctx, colX(s.col), bucketWaterY(), b.w / 46, s.t / PLOP_TIME, water);
+  }
 }
 
 // Plop: rings spread over the water in the bucket (clipped to it) and two droplets jump up.
-function drawBucketSplash(ctx, cx, p, bw, water) {
-  const k = bw / 46;
-  const y = bucketWaterY();
+// (cx, y) is the centre of the water surface, k the bucket's scale (water ellipse 19k × 3.2k).
+// The game and the bucket next to the notes both use it.
+const PLOP_TIME = 0.6; // s
+function drawBucketSplash(ctx, cx, y, k, p, water) {
   const rx = 19 * k;
   const ry = 3.2 * k;
   ctx.save();

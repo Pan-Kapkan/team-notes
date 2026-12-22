@@ -70,6 +70,7 @@ function storedFolderId() {
 function showScreen(name) {
   SCREENS.forEach((s) => { $(`screen-${s}`).hidden = s !== name; });
   $('main-tabs').hidden = name !== 'home';
+  $('site-footer').hidden = name === 'home'; // the privacy link only before signing in
   if (name !== 'home') hideMargins();
   setBucketVisible(name === 'home');
   requestAnimationFrame(updateStickyHeights);
@@ -278,7 +279,7 @@ function selectTab(name, email = null) {
   hideMargins();
   renderGreeting();
   document.body.dataset.tab = name;
-  if (state.view === 'grid') window.dispatchEvent(new Event('resize')); // the page column changes width
+  window.dispatchEvent(new Event('resize')); // the page column width depends on the tab
   document.querySelectorAll('#main-tabs .tab').forEach((btn) => {
     const active = btn.dataset.tab === name;
     btn.classList.toggle('active', active);
@@ -288,6 +289,8 @@ function selectTab(name, email = null) {
   requestAnimationFrame(updateStickyHeights);
   const hash = routeHash(name, state.profileEmail);
   if (location.hash !== hash) history.replaceState(null, '', hash);
+  // Own notes page: the same margins as the own profile, with the «+» to add to them.
+  if (name === 'my' && state.user) showMargins({ ...state.user, me: true });
   if (name === 'my') loadMyNotes();
   else if (state.profileEmail) openProfile(state.profileEmail);
   else showTeamList();
@@ -378,7 +381,8 @@ function renderMyNote(note) {
   more.setAttribute('aria-haspopup', 'true');
   more.addEventListener('click', () => openNoteMenu(note, more, row));
   tools.append(deadlineControl(note), eye, pinButton(note), more);
-  head.append(tools);
+  // First in the markup so that, floated in the grid, a long title wraps under the buttons.
+  head.prepend(tools);
 
   card.append(head, noteBody(note, (index, checked) => toggleCheck(note.id, index, checked)));
   // A double click on the note opens it for editing (not on its buttons, links or checkboxes).
@@ -959,6 +963,7 @@ function renderGreeting() {
   const text = greetingText(state.user);
   $('welcome-title').textContent = text;
   $('welcome-title').hidden = state.tab !== 'my' || !text; // the greeting belongs to own notes only
+  document.body.classList.toggle('no-greeting', !text);
 }
 
 function profileFormValues() {
@@ -1108,7 +1113,6 @@ async function submitProfile(event) {
       renderProfile(state.profile);
     }
     if (state.tab === 'team' && !state.profileEmail) showTeamList();
-    setStatus($(state.profileEmail ? 'profile-status' : `${state.tab}-status`), 'Профіль збережено.', 'ok');
   } catch (err) {
     setProfileFormBusy(false);
     if (handleSessionError(err)) {
@@ -2215,7 +2219,7 @@ function bindEvents() {
   initMargins({
     onSessionError: handleSessionError,
     errorText,
-    setStatus: (text, kind) => setStatus($('profile-status'), text, kind),
+    setStatus: (text, kind) => setStatus($(state.tab === 'my' ? 'my-status' : 'profile-status'), text, kind),
   });
   $('btn-other-account').addEventListener('click', handleSignOut);
   $('btn-retry').addEventListener('click', loadMe);

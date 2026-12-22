@@ -204,8 +204,11 @@ export function saveMark({ id, profile, kind, data, side, x, y, w, anonymous }) 
 }
 
 // Move a mark (its author or the profile owner).
-export function moveMark(id, { side, x, y }) {
-  return call('moveMark', { id, side, x, y });
+// Move (and, with w, resize) a mark; it goes on top of the others.
+export function moveMark(id, { side, x, y, w }) {
+  const payload = { id, side, x, y };
+  if (w !== undefined) payload.w = w;
+  return call('moveMark', payload);
 }
 
 // Delete a mark (its author or the profile owner).

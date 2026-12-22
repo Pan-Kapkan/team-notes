@@ -7,6 +7,7 @@
  *  - Anonymous marks: the author is kept in the sheet (so they can edit their mark), but
  *    is never returned to anyone; the API only says whether the mark is the caller's own.
  * Pictures and drawings are small data URLs stored right in the sheet cell.
+ * z: stacking order on the profile; the mark placed (or moved, or resized) last is on top.
  */
 
 var MARK_KINDS = ['text', 'draw', 'image'];
@@ -14,10 +15,10 @@ var MARK_TEXT_MAX = 500;
 var MARK_DATA_URL_MAX = 45000; // a sheet cell holds at most 50 000 characters
 var MARK_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/]+={0,2}$/;
 var MARK_WIDTH_MIN = 40;
-var MARK_WIDTH_MAX = 400;
+var MARK_WIDTH_MAX = 600;
 var MARKS_PER_PROFILE_MAX = 300;
 
-/** Action `listMarks`: marks on an active member's profile ({id} or {email}), oldest first. */
+/** Action `listMarks`: marks on an active member's profile ({id} or {email}), bottom first. */
 function actionListMarks_(user, payload) {
   var member = findMemberByKey_(payload);
   var names = userNames_();
@@ -25,7 +26,11 @@ function actionListMarks_(user, payload) {
     .filter(function (row) {
       return normalizeEmail_(row.profile_email) === member.email && !isTrue_(row.deleted);
     })
-    .sort(function (a, b) { return cellText_(a.created_at) < cellText_(b.created_at) ? -1 : 1; })
+    .sort(function (a, b) {
+      var dz = markZ_(a) - markZ_(b);
+      if (dz) return dz;
+      return cellText_(a.created_at) < cellText_(b.created_at) ? -1 : 1;
+    })
     .map(function (row) { return toMark_(row, user, names); });
 }
 
@@ -79,7 +84,8 @@ function actionSaveMark_(user, payload) {
       side: place.side, x: place.x, y: place.y, w: place.w,
       created_at: now,
       updated_at: now,
-      deleted: false
+      deleted: false,
+      z: topMarkZ_(member.email) + 1
     };
     var rowIndex = appendRow_('ProfileMarks', mark);
     mark._row = rowIndex;
@@ -87,16 +93,23 @@ function actionSaveMark_(user, payload) {
   });
 }
 
-/** Action `moveMark`: {id, side, x, y}. Allowed to the mark's author and the profile owner. */
+/**
+ * Action `moveMark`: {id, side, x, y, w?}. Allowed to the mark's author and the profile owner.
+ * w (optional) resizes the mark. The moved mark goes on top of the others.
+ */
 function actionMoveMark_(user, payload) {
   var id = payload && typeof payload.id === 'string' ? payload.id.trim() : '';
   if (!id) throw apiError_('VALIDATION', 'Missing mark id');
-  var place = validateMarkPlace_(payload, true);
+  var place = validateMarkPlace_(payload, payload.w === undefined);
   return withLock_(function () {
     ensureSheet_('ProfileMarks');
+    ensureColumns_('ProfileMarks');
     var row = findMark_(id);
     if (!canManageMark_(row, user)) throw apiError_('NOT_FOUND', 'Mark not found');
     var fields = { side: place.side, x: place.x, y: place.y };
+    if (place.w !== undefined) fields.w = place.w;
+    var top = topMarkZ_(normalizeEmail_(row.profile_email));
+    if (markZ_(row) < top || !cellText_(row.z)) fields.z = top + 1;
     updateRow_('ProfileMarks', row._row, fields);
     Object.keys(fields).forEach(function (k) { row[k] = fields[k]; });
     return toMark_(row, user, userNames_());
@@ -114,6 +127,20 @@ function actionDeleteMark_(user, payload) {
     updateRow_('ProfileMarks', row._row, { deleted: true, updated_at: nowIso_() });
     return { id: id };
   });
+}
+
+function markZ_(row) {
+  var n = Number(row.z);
+  return cellText_(row.z) !== '' && isFinite(n) ? n : 0;
+}
+
+/** The highest z among the live marks on a profile (0 when none has one). */
+function topMarkZ_(profileEmail) {
+  var top = 0;
+  readRowsIfAny_('ProfileMarks').forEach(function (r) {
+    if (normalizeEmail_(r.profile_email) === profileEmail && !isTrue_(r.deleted)) top = Math.max(top, markZ_(r));
+  });
+  return top;
 }
 
 function findMark_(id) {
@@ -174,6 +201,7 @@ function toMark_(row, user, names) {
     x: num(row.x, 0),
     y: num(row.y, 0),
     w: num(row.w, 160),
+    z: markZ_(row),
     anonymous: anonymous,
     author_name: anonymous ? '' : (names[author] || ''),
     mine: mine,
