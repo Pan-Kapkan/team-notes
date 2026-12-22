@@ -146,6 +146,7 @@ function renderMarks() {
   if (!areas) return;
   areas.left.node.replaceChildren();
   areas.right.node.replaceChildren();
+  updateAddFrame();
   if (!current) return;
   // Bottom first: the mark placed, moved or resized last is drawn on top.
   current.marks.sort((a, b) => (a.z || 0) - (b.z || 0));
@@ -159,6 +160,18 @@ function renderMarks() {
   });
 }
 
+// The «+» stays above the marks; when one lies under it, the «+» gets a frame with a background.
+function updateAddFrame() {
+  if (!addButton || !areas) return;
+  const b = addButton.getBoundingClientRect();
+  const covered = !addButton.hidden && [areas.left.node, areas.right.node].some((area) =>
+    [...area.querySelectorAll('.mark')].some((m) => {
+      const r = m.getBoundingClientRect();
+      return r.width > 0 && r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top;
+    }));
+  addButton.classList.toggle('covered', covered);
+}
+
 function topZ() {
   return current ? current.marks.reduce((top, m) => Math.max(top, m.z || 0), 0) : 0;
 }
@@ -167,15 +180,27 @@ function textScale(width) {
   return Math.min(3, Math.max(0.5, width / TEXT_BASE_W));
 }
 
+// Text is only as wide as it needs to be (the frame hugs it); the set width is its limit
+// and the font size. Pictures take the set width.
+function setMarkWidth(node, mark, width) {
+  if (mark.kind === 'text') {
+    node.style.maxWidth = `${width}px`;
+    node.style.setProperty('--mark-scale', String(textScale(width)));
+  } else {
+    node.style.width = `${width}px`;
+  }
+}
+
 function place(node, mark, box) {
   const width = Math.min(mark.w || 160, box.width);
-  node.style.width = `${width}px`;
-  if (mark.kind === 'text') node.style.setProperty('--mark-scale', String(textScale(width)));
+  setMarkWidth(node, mark, width);
   const apply = () => {
-    const freeX = Math.max(0, box.width - node.offsetWidth);
+    // The set width (not the text's own width) keeps positions stable when the text is short.
+    const freeX = Math.max(0, box.width - width);
     const freeY = Math.max(0, box.height - node.offsetHeight);
     node.style.left = `${Math.round(mark.x * freeX)}px`;
     node.style.top = `${Math.round(mark.y * freeY)}px`;
+    updateAddFrame();
   };
   apply();
   const img = node.querySelector('img');
@@ -326,16 +351,16 @@ function startResize(event, node, mark) {
   const left = start.left - box.left;
   const top = start.top - box.top;
   const maxW = Math.max(W_MIN, Math.min(W_MAX, box.width - left));
-  let width = start.width;
+  const startW = mark.kind === 'text' ? (parseFloat(node.style.maxWidth) || start.width) : start.width;
+  let width = startW;
   node.classList.add('resizing');
   node.style.zIndex = '1000';
   document.body.classList.add('mark-resizing');
 
   const onMove = (e) => {
     if (e.pointerId !== event.pointerId) return;
-    width = Math.round(Math.min(maxW, Math.max(W_MIN, start.width + (e.clientX - event.clientX))));
-    node.style.width = `${width}px`;
-    if (mark.kind === 'text') node.style.setProperty('--mark-scale', String(textScale(width)));
+    width = Math.round(Math.min(maxW, Math.max(W_MIN, startW + (e.clientX - event.clientX))));
+    setMarkWidth(node, mark, width);
   };
   const onUp = async (e) => {
     if (e.pointerId !== event.pointerId) return;
@@ -344,7 +369,7 @@ function startResize(event, node, mark) {
     window.removeEventListener('pointercancel', onUp);
     node.classList.remove('resizing');
     document.body.classList.remove('mark-resizing');
-    if (!current || Math.abs(width - start.width) < 1) { renderMarks(); return; }
+    if (!current || Math.abs(width - startW) < 1) { renderMarks(); return; }
     // Keep the top left corner where it was.
     const clamp = (v) => Math.min(1, Math.max(0, v));
     const freeX = Math.max(1, box.width - width);

@@ -75,10 +75,10 @@
           <div class="toolbar">
             <button type="button" id="btn-new-note" class="btn">+ Нова нотатка</button>
             <div class="view-tools">
-              <button type="button" id="btn-sort" class="view-btn" aria-haspopup="true" title="Сортування"></button>
+              <button type="button" id="btn-sort" class="view-btn sort-btn" aria-haspopup="true" title="Сортування"></button>
               <div class="view-switch" role="group" aria-label="Вигляд нотаток">
-                <button type="button" id="btn-view-list" class="view-btn" title="Списком" aria-label="Списком"></button>
-                <button type="button" id="btn-view-grid" class="view-btn" title="Сіткою" aria-label="Сіткою"></button>
+                <button type="button" id="btn-view-list" class="view-btn view-list-btn" title="Списком" aria-label="Списком"></button>
+                <button type="button" id="btn-view-grid" class="view-btn view-grid-btn" title="Сіткою" aria-label="Сіткою"></button>
               </div>
             </div>
           </div>
@@ -116,7 +116,16 @@
         <div id="profile-view" hidden>
           <p id="profile-status" class="status" role="status" aria-live="polite"></p>
           <div id="profile-card"></div>
-          <nav id="profile-folders" class="tabs folder-tabs profile-folders" aria-label="Папки" hidden></nav>
+          <div id="profile-bar" class="profile-bar" hidden>
+            <nav id="profile-folders" class="tabs folder-tabs profile-folders" aria-label="Папки"></nav>
+            <div class="view-tools">
+              <button type="button" class="view-btn sort-btn" aria-haspopup="true" title="Сортування"></button>
+              <div class="view-switch" role="group" aria-label="Вигляд нотаток">
+                <button type="button" class="view-btn view-list-btn" title="Списком" aria-label="Списком"></button>
+                <button type="button" class="view-btn view-grid-btn" title="Сіткою" aria-label="Сіткою"></button>
+              </div>
+            </div>
+          </div>
           <div id="profile-notes" class="note-list"></div>
         </div>
       </div>
