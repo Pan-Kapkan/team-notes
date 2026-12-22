@@ -3,7 +3,8 @@
  *
  * doGet  — health check only, no auth: { ok: true, service: "team-notes" }.
  * doPost — single JSON API endpoint. Body is JSON sent as text/plain:
- *          { action, idToken, payload } -> { ok, data } | { ok: false, error }.
+ *          { action, session | idToken, payload } -> { ok, data, ms } | { ok: false, error, ms }.
+ *          ms = time spent inside the script (the rest of the wait is Google's own overhead).
  */
 
 var SERVICE_NAME = 'team-notes';
@@ -16,6 +17,9 @@ var SERVICE_NAME = 'team-notes';
  */
 function getActions_() {
   return {
+    signIn: actionSignIn_,
+    signOut: actionSignOut_,
+    bootstrap: actionBootstrap_,
     me: actionMe_,
     listMyNotes: actionListMyNotes_,
     listPublicNotes: actionListPublicNotes_,
@@ -51,6 +55,7 @@ function doGet() {
 }
 
 function doPost(e) {
+  var started = Date.now();
   try {
     var request = parseRequest_(e);
     var actions = getActions_();
@@ -61,12 +66,12 @@ function doPost(e) {
       throw apiError_('VALIDATION', 'Unknown action: ' + request.action);
     }
     // Every action starts with token + user verification. No exceptions.
-    var user = authenticate_(request.idToken);
+    var user = authenticate_(request);
     var payload = request.payload && typeof request.payload === 'object' ? request.payload : {};
     var data = handler(user, payload);
-    return jsonResponse_({ ok: true, data: data === undefined ? null : data });
+    return jsonResponse_({ ok: true, data: data === undefined ? null : data, ms: Date.now() - started });
   } catch (err) {
-    return jsonResponse_({ ok: false, error: toErrorBody_(err) });
+    return jsonResponse_({ ok: false, error: toErrorBody_(err), ms: Date.now() - started });
   }
 }
 

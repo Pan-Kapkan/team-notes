@@ -1,7 +1,7 @@
 // UI: sections, rendering, events. User text is inserted via textContent only.
 import {
-  me, listMyNotes, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote, setNoteDeadline, setNoteColor,
-  listFolders, saveFolder, deleteFolder, reorderFolders, setGeneralFolderName, listNoteVersions,
+  signIn, closeSession, bootstrap, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote, setNoteDeadline, setNoteColor,
+  saveFolder, deleteFolder, reorderFolders, setGeneralFolderName, listNoteVersions,
   listTeam, getProfile, updateProfile, savePalettes, listScores, submitScore,
   ApiError,
 } from './api.js';
@@ -11,7 +11,11 @@ import { icon } from './icons.js';
 import { openColorPicker, isCustomColor, rgbaOf } from './colorpicker.js';
 import { initMargins, showMargins, hideMargins } from './margins.js';
 import { initBucket, setBucketVisible } from './bucket.js';
-import { initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenProfile, signOut } from './auth.js';
+import {
+  initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenEmail, getSession, signOut,
+} from './auth.js';
+import { loadCache, saveCacheSoon, clearCache } from './cache.js';
+import { initOutbox, openOutbox, closeOutbox, clearOutbox, enqueue, hasPending } from './outbox.js';
 import { isApiConfigured } from './config.js';
 
 const $ = (id) => document.getElementById(id);
@@ -33,6 +37,7 @@ const state = {
   team: null,
   profileEmail: null, // set when a profile is open in the Team tab
   profile: null, // { user, notes } of the open profile
+  profiles: new Map(), // colleagues' profiles seen since the page was opened, by route key
   editingId: null, // null = new note
   expanded: new Set(), // ids of long notes opened with «Показати повністю»
   view: storedValue(VIEW_KEY, ['list', 'grid'], 'list'),
@@ -138,12 +143,21 @@ function setUserBox(user) {
   $('user-name').replaceChildren(avatar(user, 'small'), el('span', 'user-name-text', user.name));
 }
 
-function showSignIn(message = '') {
+async function showSignIn(message = '') {
+  if (!state.user && !$('screen-signin').hidden) return; // several requests may fail at once
+  closeOutbox();
   state.user = null;
   setUserBox(null);
-  $('signin-message').textContent = message;
-  $('signin-message').dataset.kind = message ? 'warn' : '';
+  setStatus($('signin-message'), message, message ? 'warn' : '');
   showScreen('signin');
+  try {
+    await initAuth(loadHome);
+  } catch (err) {
+    showError('Не вдалося завантажити вхід через Google. Перевірте інтернет або вимкніть блокувальник реклами для цього сайту.');
+    return;
+  }
+  if ($('screen-signin').hidden) return;
+  renderSignInButton($('signin-button'));
   promptOneTap();
 }
 
@@ -153,22 +167,39 @@ function showError(message) {
 }
 
 function showForbidden() {
+  const email = getTokenEmail() || state.user?.email;
+  closeOutbox();
+  clearCache();
   state.user = null;
   setUserBox(null);
-  $('forbidden-email').textContent = getTokenProfile()?.email || 'невідома адреса';
+  $('forbidden-email').textContent = email || 'невідома адреса';
   showScreen('forbidden');
 }
 
-function showHome(user) {
+// home: { user, notes, folders } from the server (fresh) or from the copy on this device.
+function showHome(home, fresh) {
+  const { user } = home;
+  // Changes that are not on the server yet are only in the copy on this device.
+  const unsaved = hasPending(user.id);
+  const local = unsaved ? loadCache() : null;
+  const { notes, folders } = local && local.user.id === user.id ? local : home;
   state.user = user;
-  state.myNotes = null;
-  state.folders = null;
+  state.myNotes = notes;
+  state.folders = folders;
   state.team = null;
+  state.profiles.clear();
+  checkOpenFolder();
+  refreshedAt = fresh ? Date.now() : 0;
+  if (unsaved) refreshLater();
+  openOutbox(user.id);
   setUserBox(user);
   showScreen('home');
   closeEditor();
+  $('my-list').replaceChildren(); // nothing of the previous person stays in the page
   openRoute(routeFromHash());
   restoreDraft();
+  keepCopy();
+  if (!fresh) refreshHome();
 }
 
 // ---------- Errors ----------
@@ -195,6 +226,7 @@ function errorText(err) {
 function handleSessionError(err) {
   const code = errorCode(err);
   if (code === 'UNAUTHENTICATED') {
+    keepDraft();
     showSignIn('Сесія завершилась. Увійдіть ще раз.');
     return true;
   }
@@ -205,11 +237,11 @@ function handleSessionError(err) {
   return false;
 }
 
-// After sign-in: ask the backend who we are and pick the screen.
-async function loadMe() {
+// No copy on this device yet: ask the server who we are and pick the screen.
+async function loadHome() {
   showScreen('loading');
   try {
-    showHome(await me());
+    showHome(await (getSession() ? bootstrap() : signIn()), true);
   } catch (err) {
     if (handleSessionError(err)) return;
     if (err.message === 'Network error') {
@@ -220,9 +252,177 @@ async function loadMe() {
 }
 
 function handleSignOut() {
+  if (state.user && hasPending() &&
+    !confirm('Останні зміни ще не збережено на сервері. Вийти й втратити їх?')) return;
+  if (getSession()) closeSession().catch(() => {}); // this device forgets the session either way
+  clearOutbox();
   signOut();
+  clearCache();
   sessionStorage.removeItem(DRAFT_KEY);
+  closeEditor();
+  $('my-list').replaceChildren();
   showSignIn();
+}
+
+// ---------- Own notes: copy on the device, changes, refresh ----------
+
+// The page works with state.myNotes / state.folders. A change is shown at once, kept in the
+// copy on this device and sent in the background (outbox.js).
+
+const REFRESH_GAP_MS = 5000; // switching tabs back and forth does not reload each time
+
+let refreshedAt = 0;
+let refreshing = null;
+let refreshTimer = null;
+let changeCount = 0;
+
+function keepCopy() {
+  saveCacheSoon(() => state.user && { user: state.user, notes: state.myNotes, folders: state.folders });
+}
+
+// type: a name from `senders` in bindEvents. keep: the change carries the person's own text.
+function change(type, payload, options) {
+  changeCount += 1;
+  enqueue(type, payload, options);
+  keepCopy();
+}
+
+// The note as saveNote needs it.
+function sendNote(note, options) {
+  change('saveNote', {
+    id: note.id, title: note.title, body: note.body, visibility: note.visibility, base_updated_at: note.updated_at,
+  }, options);
+}
+
+function onChangeSaved(sent, result) {
+  if (sent.type !== 'saveNote') return;
+  const note = (state.myNotes || []).find((n) => n.id === result.id);
+  if (!note) return;
+  note.updated_at = result.updated_at;
+  note.created_at = result.created_at;
+  keepCopy();
+}
+
+// The server refused a change for good: show why, then what the server really has.
+function onChangeRejected(refused, err) {
+  const { type, payload, keep } = refused;
+  if (type === 'saveNote' && keep) {
+    if (errorCode(err) === 'NOT_FOUND') {
+      // Deleted on another device while it was edited here: the text lives on as a new note.
+      const now = new Date().toISOString();
+      const note = {
+        id: crypto.randomUUID(), title: payload.title, body: payload.body, visibility: 'private', pinned: false,
+        folder_id: '', deadline: '', color: '', created_at: now, updated_at: '',
+      };
+      state.myNotes = placeNote((state.myNotes || []).filter((n) => n.id !== payload.id), note);
+      change('saveNote', { new_id: note.id, title: note.title, body: note.body, visibility: note.visibility },
+        { keep: true });
+      if (canRedraw()) renderMyNotes();
+      setStatus($('my-status'), 'Цю нотатку видалено на іншому пристрої. Ваш текст збережено як нову нотатку.', 'warn');
+      refreshLater();
+      return;
+    }
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...payload, id: payload.id || null, owner: state.user.id }));
+    if ($('note-editor').hidden) restoreDraft();
+  }
+  const text = errorCode(err) === 'NOT_FOUND'
+    ? 'Нотатку або папку не знайдено: можливо, її вже видалено.'
+    : errorText(err);
+  setStatus($('my-status'), `Зміну не збережено. ${text}`, 'error');
+  refreshLater();
+}
+
+function onOutboxState(failing) {
+  const status = $('my-status');
+  if (failing) {
+    setStatus(status, 'Не вдається зв’язатися з сервером. Зміни збережено на цьому пристрої, надішлю їх, щойно зможу.', 'warn');
+    status.dataset.from = 'outbox';
+  } else if (status.dataset.from === 'outbox') {
+    if (status.dataset.kind === 'warn') setStatus(status, '');
+    delete status.dataset.from;
+  }
+}
+
+// Is it fine to redraw the list now? Not under an open form, menu or a dragged note.
+function canRedraw() {
+  return $('note-editor').hidden && !state.busy && !calendar && !noteMenu &&
+    !document.body.classList.contains('is-dragging');
+}
+
+// Refresh once the changes are saved and the person is not in the middle of something.
+function refreshLater() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    if (!state.user) return;
+    if (canRedraw() && !hasPending() && !orderTimer) refreshHome();
+    else refreshLater();
+  }, 1000);
+}
+
+// Brings the own notes up to date with the server, in the background.
+function refreshHome() {
+  if (!refreshing) refreshing = doRefresh().finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+async function doRefresh() {
+  const userId = state.user.id;
+  const count = changeCount;
+  if (hasPending()) return refreshLater();
+  try {
+    const home = await bootstrap();
+    if (!state.user || state.user.id !== userId) return;
+    // Changed here meanwhile: this answer is already out of date.
+    if (count !== changeCount || hasPending() || orderTimer) return refreshLater();
+    if (!canRedraw()) {
+      refreshOpenEditor(home.notes);
+      return refreshLater();
+    }
+    refreshedAt = Date.now();
+    applyHome(home);
+  } catch (err) {
+    if (handleSessionError(err)) return;
+    setStatus($('my-status'), `Показано копію з цього пристрою. ${errorText(err)}`, 'warn');
+    $('my-status').dataset.from = 'refresh';
+  }
+}
+
+function applyHome({ user, notes, folders }) {
+  const status = $('my-status');
+  if (status.dataset.from === 'refresh') {
+    setStatus(status, '');
+    delete status.dataset.from;
+  }
+  const before = JSON.stringify([state.user, state.myNotes, state.folders]);
+  if (JSON.stringify([user, notes, folders]) === before) return;
+  state.user = user;
+  state.myNotes = notes;
+  state.folders = folders;
+  checkOpenFolder();
+  setUserBox(user);
+  renderGreeting();
+  if (state.tab === 'my') renderMyNotes();
+  keepCopy();
+}
+
+// The person opened a note before its newer text arrived: if nothing is typed yet, show the new text.
+function refreshOpenEditor(notes) {
+  if ($('note-editor').hidden || !state.editingId || state.busy || isEditorDirty()) return;
+  const fresh = notes.find((n) => n.id === state.editingId);
+  const index = (state.myNotes || []).findIndex((n) => n.id === state.editingId);
+  if (!fresh || index === -1) return;
+  const old = state.myNotes[index];
+  state.myNotes[index] = fresh;
+  if (fresh.title !== old.title) $('note-title').value = fresh.title;
+  if (fresh.body !== old.body) bodyEditor().setValue(fresh.body);
+  editorBase = fresh.updated_at;
+  $('note-editor').dataset.initial = JSON.stringify(editorValues());
+  updateCounter();
+}
+
+function checkOpenFolder() {
+  if (state.folderId && !state.folders.some((f) => f.id === state.folderId)) state.folderId = '';
 }
 
 // ---------- Tabs ----------
@@ -565,22 +765,14 @@ function renderCalendar() {
 }
 
 // Saves the deadline at once ('' removes it); goes back if the server refuses.
-async function chooseDeadline(key) {
+function chooseDeadline(key) {
   const id = calendar && calendar.noteId;
   closeCalendar();
   const note = (state.myNotes || []).find((n) => n.id === id);
   if (!note || (note.deadline || '') === key) return;
-  const before = note.deadline || '';
   note.deadline = key;
   renderMyNotes();
-  try {
-    await setNoteDeadline(id, key);
-  } catch (err) {
-    if (handleSessionError(err)) return;
-    note.deadline = before;
-    renderMyNotes();
-    setStatus($('my-status'), `Дедлайн не збережено. ${errorText(err)}`, 'error');
-  }
+  change('setNoteDeadline', { id, deadline: key });
 }
 
 window.addEventListener('resize', closeCalendar);
@@ -750,57 +942,30 @@ function ownColors(kind) {
   return Array.isArray(palettes[kind]) ? palettes[kind].filter(isCustomColor) : [];
 }
 
-let paletteTimer = null;
-
 function addOwnColor(kind, hex) {
   if (!state.user || !isCustomColor(hex)) return;
   const palettes = { note: ownColors('note'), text: ownColors('text') };
   palettes[kind] = [hex, ...palettes[kind].filter((c) => c !== hex)].slice(0, OWN_COLORS_MAX);
   state.user.palettes = palettes;
-  clearTimeout(paletteTimer);
-  paletteTimer = setTimeout(async () => {
-    try {
-      await savePalettes(state.user.palettes);
-    } catch (err) {
-      if (handleSessionError(err)) return;
-      setStatus($('my-status'), `Свої кольори не збережено. ${errorText(err)}`, 'error');
-    }
-  }, 300);
+  change('savePalettes', palettes);
 }
 
 // Background colour from the ⋮ menu: shown at once, saved in the background.
-async function chooseNoteColor(id, color) {
+function chooseNoteColor(id, color) {
   const note = (state.myNotes || []).find((n) => n.id === id);
   if (!note || (note.color || '') === color) return;
-  const before = note.color || '';
   note.color = color;
   renderMyNotes();
-  try {
-    await setNoteColor(id, color);
-  } catch (err) {
-    if (handleSessionError(err)) return;
-    note.color = before;
-    renderMyNotes();
-    setStatus($('my-status'), errorText(err), 'error');
-  }
+  change('setNoteColor', { id, color });
 }
 
 // The eye button: public <-> private, saved at once.
-async function toggleVisibility(id) {
+function toggleVisibility(id) {
   const note = (state.myNotes || []).find((n) => n.id === id);
   if (!note) return;
-  const before = note.visibility;
-  note.visibility = before === 'public' ? 'private' : 'public';
+  note.visibility = note.visibility === 'public' ? 'private' : 'public';
   renderMyNotes();
-  try {
-    const saved = await saveNote({ id, title: note.title, body: note.body, visibility: note.visibility });
-    note.updated_at = saved.updated_at;
-  } catch (err) {
-    if (handleSessionError(err)) return;
-    note.visibility = before;
-    renderMyNotes();
-    setStatus($('my-status'), errorText(err), 'error');
-  }
+  sendNote(note);
 }
 
 // ---------- Team and profiles ----------
@@ -872,7 +1037,7 @@ function showTeamList() {
 
 async function loadTeam() {
   const status = $('team-status');
-  setStatus(status, 'Завантаження…');
+  setStatus(status, state.team ? '' : 'Завантаження…');
   try {
     const team = await listTeam();
     if (state.tab !== 'team' || state.profileEmail) return; // user moved on
@@ -885,15 +1050,17 @@ async function loadTeam() {
   }
 }
 
-// Own profile: deadlines come from the own notes (the server never sends deadlines in a
-// profile), so sorting by deadline works there too.
-async function withOwnDeadlines(profile) {
-  let own = state.myNotes;
-  if (!own) {
-    try { own = await listMyNotes(); } catch (err) { return profile; }
-  }
-  const byId = new Map(own.map((n) => [n.id, n.deadline || '']));
-  return { ...profile, notes: (profile.notes || []).map((n) => ({ ...n, deadline: byId.get(n.id) || '' })) };
+// The own profile is built from the own notes, already on this device: only the public ones,
+// as colleagues see it. The deadlines are there too, so sorting by deadline works.
+function ownProfile() {
+  const notes = state.myNotes.filter((n) => n.visibility === 'public')
+    .map((n) => ({ ...n, folder_id: noteFolderId(n) }));
+  return {
+    user: { ...state.user, me: true },
+    notes,
+    folders: state.folders.filter((f) => notes.some((n) => n.folder_id === f.id)),
+    general_folder: state.user.general_folder,
+  };
 }
 
 // A profile as colleagues see it: avatar, name, about; then public notes by folder.
@@ -974,21 +1141,33 @@ async function openProfile(email) {
   state.profileFolder = '';
   const status = $('profile-status');
 
-  // Show what we already know while the full profile loads.
-  const known = (state.team || []).find((m) => m.id === email || m.email === email);
-  if (known) {
-    $('profile-card').replaceChildren(el('h2', 'profile-name', known.name));
-  }
-  setStatus(status, 'Завантаження…');
-  try {
-    let profile = await getProfile(email);
-    if (state.profileEmail !== email) return; // user opened something else
-    if (profile.user.me) profile = await withOwnDeadlines(profile);
-    if (state.profileEmail !== email) return;
+  const show = (profile) => {
     setStatus(status, '');
     state.profile = profile;
     renderProfile(profile);
-    showMargins(profile.user);
+  };
+  if (isMe(email)) {
+    show(ownProfile());
+    showMargins(state.profile.user);
+    return;
+  }
+
+  // Show what we already know while the profile loads.
+  const seen = state.profiles.get(email);
+  const known = (state.team || []).find((m) => m.id === email || m.email === email);
+  if (seen) {
+    show(seen);
+    showMargins(seen.user);
+  } else {
+    if (known) $('profile-card').replaceChildren(el('h2', 'profile-name', known.name));
+    setStatus(status, 'Завантаження…');
+  }
+  try {
+    const profile = await getProfile(email);
+    state.profiles.set(email, profile);
+    if (state.profileEmail !== email) return; // user opened something else
+    if (!seen || JSON.stringify(profile) !== JSON.stringify(seen)) show(profile);
+    if (!seen) showMargins(profile.user);
   } catch (err) {
     if (handleSessionError(err)) return;
     if (state.profileEmail !== email) return;
@@ -1168,6 +1347,8 @@ async function submitProfile(event) {
       greeting: user.greeting !== undefined ? user.greeting : (greeting || ''),
       greeting_hidden: user.greeting_hidden !== undefined ? user.greeting_hidden : greeting === '',
     };
+    changeCount += 1;
+    keepCopy();
     setUserBox(state.user);
     renderGreeting();
     state.team = null;
@@ -1562,15 +1743,9 @@ function startFolderDrag(event, tab) {
       return;
     }
     const byId = new Map((state.folders || []).map((f) => [f.id, f]));
-    const previous = state.folders;
     state.folders = ids.map((id) => byId.get(id)).filter(Boolean);
     renderFolders();
-    reorderFolders(ids).catch((err) => {
-      if (handleSessionError(err)) return;
-      state.folders = previous;
-      renderFolders();
-      setStatus($('my-status'), `Порядок папок не збережено. ${errorText(err)}`, 'error');
-    });
+    change('reorderFolders', { ids });
   }
 
   window.addEventListener('pointermove', onMove);
@@ -1616,131 +1791,60 @@ function setFolderFormBusy(busy) {
   $('folder-form').querySelectorAll('input, button').forEach((node) => { node.disabled = busy; });
 }
 
-async function submitFolder(event) {
+function submitFolder(event) {
   event.preventDefault();
   if (state.busy) return;
   const name = $('folder-name').value.trim().replace(/\s+/g, ' ');
   const status = $('folder-form-status');
   if (!name) return setStatus(status, 'Вкажіть назву папки.', 'error');
   if (name.length > 50) return setStatus(status, 'Назва довша за 50 символів.', 'error');
-  setFolderFormBusy(true);
-  setStatus(status, 'Зберігаю…');
+  $('folder-dialog').close();
+  const folders = state.folders || [];
   if (folderGeneral) {
-    try {
-      const saved = await setGeneralFolderName(name);
-      state.user = { ...state.user, general_folder: saved.name };
-      setFolderFormBusy(false);
-      $('folder-dialog').close();
-      renderFolders();
-    } catch (err) {
-      setFolderFormBusy(false);
-      if (handleSessionError(err)) { $('folder-dialog').close(); return; }
-      setStatus(status, errorText(err), 'error');
-    }
-    return;
-  }
-  try {
-    const saved = await saveFolder({ id: folderEditing?.id, name });
-    setFolderFormBusy(false);
-    $('folder-dialog').close();
-    const folders = state.folders || [];
-    if (folderEditing) {
-      state.folders = folders.map((f) => (f.id === saved.id ? saved : f));
-      renderMyNotes();
-    } else {
-      state.folders = [...folders, saved];
-      setFolder(saved.id);
-    }
-  } catch (err) {
-    setFolderFormBusy(false);
-    if (handleSessionError(err)) {
-      $('folder-dialog').close();
-      return;
-    }
-    setStatus(status, errorCode(err) === 'NOT_FOUND'
-      ? 'Папку не знайдено: можливо, її вже видалено. Оновіть список.'
-      : errorText(err), 'error');
+    state.user = { ...state.user, general_folder: name };
+    renderFolders();
+    change('setGeneralFolderName', { name });
+  } else if (folderEditing) {
+    const { id } = folderEditing;
+    state.folders = folders.map((f) => (f.id === id ? { ...f, name } : f));
+    renderMyNotes();
+    change('saveFolder', { id, name });
+  } else {
+    const folder = { id: crypto.randomUUID(), name, created_at: new Date().toISOString() };
+    state.folders = [...folders, folder];
+    setFolder(folder.id);
+    change('saveFolder', { new_id: folder.id, name });
   }
 }
 
-async function removeFolder() {
+function removeFolder() {
   const folder = folderEditing;
   if (!folder || state.busy) return;
   if (!confirm(`Видалити папку «${folder.name}»? Нотатки з неї не зникнуть, а перейдуть у «${generalName()}».`)) return;
-  setFolderFormBusy(true);
-  setStatus($('folder-form-status'), 'Видаляю…');
-  try {
-    await deleteFolder(folder.id);
-    setFolderFormBusy(false);
-    $('folder-dialog').close();
-    state.folders = (state.folders || []).filter((f) => f.id !== folder.id);
-    (state.myNotes || []).forEach((n) => { if (n.folder_id === folder.id) n.folder_id = ''; });
-    setFolder('');
-  } catch (err) {
-    setFolderFormBusy(false);
-    if (handleSessionError(err)) {
-      $('folder-dialog').close();
-      return;
-    }
-    setStatus($('folder-form-status'), errorText(err), 'error');
-  }
+  $('folder-dialog').close();
+  state.folders = (state.folders || []).filter((f) => f.id !== folder.id);
+  (state.myNotes || []).forEach((n) => { if (n.folder_id === folder.id) n.folder_id = ''; });
+  setFolder('');
+  change('deleteFolder', { id: folder.id });
 }
 
-// Puts a note into a folder ('' = out of any folder). The list changes at once
-// and goes back if the server refuses.
-async function moveToFolder(id, folderId) {
+// Puts a note into a folder ('' = out of any folder).
+function moveToFolder(id, folderId) {
   const note = (state.myNotes || []).find((n) => n.id === id);
   if (!note || noteFolderId(note) === folderId) return;
-  const before = note.folder_id;
   note.folder_id = folderId;
   renderMyNotes();
-  try {
-    await moveNote(id, folderId);
-  } catch (err) {
-    if (handleSessionError(err)) return;
-    note.folder_id = before;
-    renderMyNotes();
-    setStatus($('my-status'), errorCode(err) === 'NOT_FOUND'
-      ? 'Папку або нотатку не знайдено. Оновіть список.'
-      : errorText(err), 'error');
-  }
+  change('moveNote', { id, folder_id: folderId });
 }
 
 // ---------- Checklists in the list ----------
 
-// Ticking a checkbox saves the note right away. Saves of one note run one after another,
-// and quick clicks are folded into a single save with the latest text.
-const checkSaves = new Map(); // note id -> { running, pending }
-
+// Ticking a checkbox saves the note right away (quick clicks make one request, see outbox.js).
 function toggleCheck(id, index, checked) {
   const note = (state.myNotes || []).find((n) => n.id === id);
   if (!note) return;
   note.body = toggleTodo(note.body, index, checked);
-  const entry = checkSaves.get(id) || { running: false, pending: false };
-  entry.pending = true;
-  checkSaves.set(id, entry);
-  if (!entry.running) runCheckSaves(id, entry);
-}
-
-async function runCheckSaves(id, entry) {
-  entry.running = true;
-  try {
-    while (entry.pending) {
-      entry.pending = false;
-      const note = (state.myNotes || []).find((n) => n.id === id);
-      if (!note) break;
-      const saved = await saveNote({ id, title: note.title, body: note.body, visibility: note.visibility });
-      note.updated_at = saved.updated_at;
-    }
-  } catch (err) {
-    if (!handleSessionError(err)) {
-      setStatus($('my-status'), `Позначку не збережено. ${errorText(err)}`, 'error');
-      loadMyNotes();
-    }
-  } finally {
-    entry.running = false;
-    checkSaves.delete(id);
-  }
+  sendNote(note);
 }
 
 // ---------- Pinning ----------
@@ -1773,22 +1877,14 @@ function placeNote(notes, note) {
   return others;
 }
 
-async function togglePin(id) {
+function togglePin(id) {
   const before = state.myNotes || [];
   const note = before.find((n) => n.id === id);
   if (!note) return;
   const pinned = !note.pinned;
   state.myNotes = placeNote(before, { ...note, pinned });
   renderMyNotes();
-  try {
-    await setNotePinned(id, pinned);
-    setStatus($('my-status'), '');
-  } catch (err) {
-    if (handleSessionError(err)) return;
-    state.myNotes = before;
-    renderMyNotes();
-    setStatus($('my-status'), errorText(err), 'error');
-  }
+  change('setNotePinned', { id, pinned });
 }
 
 // ---------- Reordering ----------
@@ -1841,18 +1937,10 @@ function scheduleOrderSave() {
   orderTimer = setTimeout(saveOrder, 700);
 }
 
-async function saveOrder() {
+function saveOrder() {
+  orderTimer = null;
   const ids = (state.myNotes || []).map((n) => n.id);
-  if (!ids.length) return;
-
-  try {
-    await reorderNotes(ids);
-    setStatus($('my-status'), '');
-  } catch (err) {
-    if (handleSessionError(err)) return;
-    setStatus($('my-status'), `Порядок не збережено. ${errorText(err)}`, 'error');
-    loadMyNotes();
-  }
+  if (ids.length) change('reorderNotes', { ids });
 }
 
 function startDrag(event, row, handle) {
@@ -2017,23 +2105,10 @@ function startDrag(event, row, handle) {
   window.addEventListener('pointercancel', onEnd);
 }
 
-// ---------- Loading lists ----------
-
-async function loadMyNotes() {
-  const status = $('my-status');
-  setStatus(status, 'Завантаження…');
-  renderFolders();
-  try {
-    const [notes, folders] = await Promise.all([listMyNotes(), listFolders()]);
-    state.myNotes = notes;
-    state.folders = folders;
-    if (state.folderId && !folders.some((f) => f.id === state.folderId)) state.folderId = '';
-    setStatus(status, '');
-    renderMyNotes();
-  } catch (err) {
-    if (handleSessionError(err)) return;
-    setStatus(status, errorText(err), 'error');
-  }
+// Opens «Мої нотатки»: what is on the device at once, then the latest from the server.
+function loadMyNotes() {
+  renderMyNotes();
+  if (Date.now() - refreshedAt > REFRESH_GAP_MS) refreshHome();
 }
 
 // ---------- Editor ----------
@@ -2042,6 +2117,7 @@ async function loadMyNotes() {
 // folder; an edited note keeps its own (they change with the eye button and by dragging).
 let editorFolderId = '';
 let editorVisibility = 'private';
+let editorBase = ''; // updated_at of the note when its editing started
 
 let richEditor = null;
 
@@ -2070,6 +2146,7 @@ function openEditor(note = null, statusText = '') {
   bodyEditor().setHistoryEnabled(Boolean(state.editingId));
   editorFolderId = note ? (note.folder_id || '') : state.folderId;
   editorVisibility = note?.visibility === 'public' ? 'public' : 'private';
+  editorBase = note?.updated_at || '';
   $('note-editor').dataset.initial = JSON.stringify(editorValues());
   setStatus($('editor-status'), statusText, statusText ? 'warn' : '');
   updateCounter();
@@ -2156,17 +2233,10 @@ function cancelEditor() {
   closeEditor();
 }
 
-function setEditorBusy(busy) {
-  state.busy = busy;
-  $('note-editor').querySelectorAll('input, textarea, button, select').forEach((node) => {
-    node.disabled = busy;
-  });
-  bodyEditor().setDisabled(busy);
-}
-
-async function submitEditor(event) {
+// Shows the saved note at once; the server gets it in the background.
+function submitEditor(event) {
   event.preventDefault();
-  if (state.busy) return;
+  if (state.busy || $('note-editor').hidden) return;
   const values = editorValues();
   const title = values.title.trim();
   const body = values.body.trim();
@@ -2176,33 +2246,32 @@ async function submitEditor(event) {
   if (title.length > 200) return setStatus(status, 'Заголовок довший за 200 символів.', 'error');
   if (body.length > BODY_MAX) return setStatus(status, `Текст довший за ${BODY_MAX} символів.`, 'error');
 
-  setEditorBusy(true);
-  setStatus(status, 'Зберігаю…');
-  try {
-    const saved = await saveNote({ ...values, title, body });
-    // An edited note keeps its place; a new one goes to the top of the unpinned notes.
-    const notes = state.myNotes || [];
-    const index = notes.findIndex((n) => n.id === saved.id);
-    if (index === -1) {
-      state.myNotes = placeNote(notes, saved);
-    } else {
-      state.myNotes = [...notes];
-      state.myNotes[index] = saved;
-    }
-    sessionStorage.removeItem(DRAFT_KEY);
-    setEditorBusy(false);
-    closeEditor();
-    renderMyNotes();
-    setStatus($('my-status'), '');
-  } catch (err) {
-    setEditorBusy(false);
-    if (errorCode(err) === 'UNAUTHENTICATED') {
-      // Keep the text so it is not lost while the user signs in again.
-      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(values));
-    }
-    if (handleSessionError(err)) return;
-    setStatus(status, errorText(err), 'error');
+  const notes = state.myNotes || [];
+  const index = values.id ? notes.findIndex((n) => n.id === values.id) : -1;
+  const content = { title, body, visibility: values.visibility };
+  if (index === -1) {
+    // A new note goes to the top of the unpinned notes.
+    const note = {
+      ...content, id: crypto.randomUUID(), pinned: false, folder_id: values.folder_id, deadline: '', color: '',
+      created_at: new Date().toISOString(), updated_at: '',
+    };
+    state.myNotes = placeNote(notes, note);
+    change('saveNote', { ...content, new_id: note.id, folder_id: note.folder_id }, { keep: true });
+  } else {
+    // An edited note keeps its place.
+    state.myNotes = [...notes];
+    state.myNotes[index] = { ...notes[index], ...content };
+    change('saveNote', { ...content, id: values.id, base_updated_at: editorBase }, { keep: true });
   }
+  sessionStorage.removeItem(DRAFT_KEY);
+  closeEditor();
+  renderMyNotes();
+}
+
+// Before a forced sign-in: the text in the open editor must not be lost.
+function keepDraft() {
+  if (!state.user || !isEditorDirty()) return;
+  sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ ...editorValues(), owner: state.user.id }));
 }
 
 function restoreDraft() {
@@ -2211,6 +2280,7 @@ function restoreDraft() {
   sessionStorage.removeItem(DRAFT_KEY);
   try {
     const draft = JSON.parse(raw);
+    if (draft.owner !== state.user.id) return; // someone else signed in
     if (state.tab !== 'my') selectTab('my');
     openEditor(draft, 'Відновлено незбережену нотатку. Натисніть «Зберегти».');
     $('note-editor').dataset.initial = '';
@@ -2219,22 +2289,13 @@ function restoreDraft() {
   }
 }
 
-async function removeNote(note, card) {
+function removeNote(note) {
   const name = note.title ? `«${note.title}»` : 'цю нотатку';
   if (!confirm(`Видалити ${name}?`)) return;
-  card.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-  setStatus($('my-status'), 'Видаляю…');
-  try {
-    await deleteNote(note.id);
-    state.myNotes = (state.myNotes || []).filter((n) => n.id !== note.id);
-    if (state.editingId === note.id) closeEditor();
-    renderMyNotes();
-    setStatus($('my-status'), 'Нотатку видалено.', 'ok');
-  } catch (err) {
-    if (handleSessionError(err)) return;
-    card.querySelectorAll('button').forEach((b) => { b.disabled = false; });
-    setStatus($('my-status'), errorText(err), 'error');
-  }
+  state.myNotes = (state.myNotes || []).filter((n) => n.id !== note.id);
+  if (state.editingId === note.id) closeEditor();
+  renderMyNotes();
+  change('deleteNote', { id: note.id });
 }
 
 // ---------- Version history ----------
@@ -2302,6 +2363,30 @@ function restoreVersion() {
 // ---------- Start ----------
 
 function bindEvents() {
+  initOutbox({
+    senders: {
+      saveNote,
+      deleteNote: (p) => deleteNote(p.id),
+      setNotePinned: (p) => setNotePinned(p.id, p.pinned),
+      setNoteDeadline: (p) => setNoteDeadline(p.id, p.deadline),
+      setNoteColor: (p) => setNoteColor(p.id, p.color),
+      moveNote: (p) => moveNote(p.id, p.folder_id),
+      reorderNotes: (p) => reorderNotes(p.ids),
+      savePalettes,
+      saveFolder,
+      deleteFolder: (p) => deleteFolder(p.id),
+      reorderFolders: (p) => reorderFolders(p.ids),
+      setGeneralFolderName: (p) => setGeneralFolderName(p.name),
+    },
+    onSaved: onChangeSaved,
+    onRejected: onChangeRejected,
+    onSessionError: handleSessionError,
+    onState: onOutboxState,
+  });
+  // Signed out or in as someone else in another tab: start over with that session.
+  window.addEventListener('storage', (event) => {
+    if (event.key === 'tn_session') location.reload();
+  });
   initBucket({ listScores, submitScore, onSessionError: handleSessionError, errorText });
   initMargins({
     onSessionError: handleSessionError,
@@ -2309,7 +2394,7 @@ function bindEvents() {
     setStatus: (text, kind) => setStatus($(state.tab === 'my' ? 'my-status' : 'profile-status'), text, kind),
   });
   $('btn-other-account').addEventListener('click', handleSignOut);
-  $('btn-retry').addEventListener('click', loadMe);
+  $('btn-retry').addEventListener('click', loadHome);
 
   document.querySelectorAll('#main-tabs .tab').forEach((btn) => {
     btn.addEventListener('click', () => selectTab(btn.dataset.tab));
@@ -2379,31 +2464,21 @@ function bindEvents() {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') submitEditor(event);
   });
   window.addEventListener('beforeunload', (event) => {
-    if (isEditorDirty()) event.preventDefault();
+    if (isEditorDirty() || (state.user && hasPending())) event.preventDefault();
   });
 }
 
-async function start() {
+function start() {
   renderThemeButton();
   if (!isApiConfigured()) {
     showError('API ще не підключено: вкажіть API_URL у js/config.js.');
     return;
   }
   bindEvents();
-
-  try {
-    await initAuth(() => loadMe());
-  } catch (err) {
-    showError('Не вдалося завантажити вхід через Google. Перевірте інтернет або вимкніть блокувальник реклами для цього сайту.');
-    return;
-  }
-  renderSignInButton($('signin-button'));
-
-  if (getIdToken()) {
-    loadMe();
-  } else {
-    showSignIn();
-  }
+  const copy = getSession() && loadCache();
+  if (copy) showHome(copy, false);
+  else if (getSession() || getIdToken()) loadHome();
+  else showSignIn();
 }
 
 start();

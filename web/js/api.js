@@ -1,7 +1,7 @@
 // The ONLY place the site talks to the backend.
 // One function per API action. Nothing outside this file knows about Apps Script.
 import { CONFIG, isApiConfigured } from './config.js';
-import { getIdToken, refreshIdToken } from './auth.js';
+import { getIdToken, getSession, setSession } from './auth.js';
 
 export class ApiError extends Error {
   constructor(code, message) {
@@ -10,38 +10,40 @@ export class ApiError extends Error {
   }
 }
 
-// Sends an action with the current ID token. If the token is missing or the server
-// says UNAUTHENTICATED, quietly gets a fresh token once and retries.
-async function call(action, payload = {}) {
-  let token = getIdToken();
-  if (!token) token = await freshTokenOrFail();
-  try {
-    return await send(action, payload, token);
-  } catch (err) {
+// Sends an action with this device's session. When the server says UNAUTHENTICATED
+// (the session expired or was closed), the caller asks the person to sign in again.
+function call(action, payload = {}) {
+  const session = getSession();
+  if (!session) return Promise.reject(new ApiError('UNAUTHENTICATED', 'Sign-in required'));
+  return send({ action, session, payload }).catch((err) => {
     if (err.code !== 'UNAUTHENTICATED') throw err;
-    return send(action, payload, await freshTokenOrFail());
-  }
+    // Signed in again while this request was on its way: use the new session.
+    const current = getSession();
+    if (current && current !== session) return send({ action, session: current, payload });
+    setSession(null);
+    throw err;
+  });
 }
 
-async function freshTokenOrFail() {
-  try {
-    return await refreshIdToken();
-  } catch (err) {
-    throw new ApiError('UNAUTHENTICATED', 'Sign-in required');
-  }
-}
+// Changes saved in the background (outbox.js, one at a time) reach the server even if the page
+// is closed. Browsers allow 64 KB in total for such requests, so nothing else uses this.
+const KEEPALIVE_MAX = 60000;
+const KEEPALIVE_ACTIONS = ['signOut', 'saveNote', 'deleteNote', 'setNotePinned', 'setNoteDeadline', 'setNoteColor',
+  'moveNote', 'reorderNotes', 'saveFolder', 'deleteFolder', 'reorderFolders', 'setGeneralFolderName'];
 
 // Body is JSON sent as text/plain to avoid a CORS preflight (Apps Script has no OPTIONS).
-async function send(action, payload, idToken) {
+async function send(request) {
   if (!isApiConfigured()) {
     throw new ApiError('INTERNAL', 'API_URL is not configured');
   }
+  const body = JSON.stringify(request);
   let response;
   try {
     response = await fetch(CONFIG.API_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action, idToken, payload }),
+      body,
+      keepalive: KEEPALIVE_ACTIONS.includes(request.action) && new Blob([body]).size < KEEPALIVE_MAX,
     });
   } catch (err) {
     throw new ApiError('INTERNAL', 'Network error');
@@ -67,6 +69,27 @@ export async function health() {
 // Actions are added stage by stage (see the API table in CLAUDE.md).
 // Stage 1: me. Stage 2: notes. Stage 3: messages.
 
+// Exchanges the Google ID token for a long session on this device.
+// Returns the same as bootstrap(): the start page needs no second request.
+export async function signIn() {
+  const idToken = getIdToken();
+  if (!idToken) throw new ApiError('UNAUTHENTICATED', 'Sign-in required');
+  const { session, ...home } = await send({ action: 'signIn', idToken, payload: {} });
+  setSession(session);
+  return home;
+}
+
+// Closes this device's session on the server.
+export function closeSession() {
+  return call('signOut');
+}
+
+// Everything the start page needs in one request: { user, notes, folders }
+// (the same as me, listMyNotes and listFolders).
+export function bootstrap() {
+  return call('bootstrap');
+}
+
 // Current user: { email, name, role, position, bio, avatar, general_folder }.
 // general_folder: own name of the «Загальні» tab, '' = default.
 // On the first sign-in the server sets the Google account picture as the avatar.
@@ -91,9 +114,14 @@ export function listPublicNotes() {
 
 // Creates a note (no id) or updates an own note. Returns the saved note.
 // folder_id puts a NEW note into an own folder; an update keeps the folder (see moveNote).
-export function saveNote({ id, title, body, visibility, folder_id }) {
+// new_id: the new note's id, a UUID made by the site (repeating the request is then safe).
+// base_updated_at: the updated_at this edit started from; if the note has changed elsewhere
+// since, the server keeps the replaced text in the version history.
+export function saveNote({ id, new_id, title, body, visibility, folder_id, base_updated_at }) {
   const payload = { id, title, body, visibility };
+  if (!id && new_id) payload.new_id = new_id;
   if (!id && folder_id) payload.folder_id = folder_id;
+  if (id && base_updated_at) payload.base_updated_at = base_updated_at;
   return call('saveNote', payload);
 }
 
@@ -117,9 +145,10 @@ export function listFolders() {
   return call('listFolders');
 }
 
-// Creates a folder (no id) or renames an own folder (name 1–50). Returns { id, name, created_at }.
-export function saveFolder({ id, name }) {
-  return call('saveFolder', id ? { id, name } : { name });
+// Creates a folder (no id; new_id as in saveNote) or renames an own folder (name 1–50).
+// Returns { id, name, created_at }.
+export function saveFolder({ id, new_id, name }) {
+  return call('saveFolder', id ? { id, name } : { new_id, name });
 }
 
 // Saves the order of own folders: ids first to last. Returns { count }.
