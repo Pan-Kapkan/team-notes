@@ -380,7 +380,9 @@ function renderMyNote(note) {
   const more = iconButton('note-btn', 'kebab', 'Дії з нотаткою');
   more.setAttribute('aria-haspopup', 'true');
   more.addEventListener('click', () => openNoteMenu(note, more, row));
-  tools.append(deadlineControl(note), eye, pinButton(note), more);
+  tools.append(deadlineControl(note), eye);
+  if (note.pinned) tools.append(pinButton(note)); // a mark that the note is pinned (click: unpin)
+  tools.append(more);
   // First in the markup so that, floated in the grid, a long title wraps under the buttons.
   head.prepend(tools);
 
@@ -626,11 +628,24 @@ function openNoteMenu(note, anchor, row) {
     closeNoteMenu();
     removeNote(note, row);
   });
-  // Background colour: a row of swatches; the current one is marked.
+  // Pin / unpin lives in this menu (an unpinned note shows no pin on the card).
+  const pin = el('button', 'tb-menu-item');
+  pin.type = 'button';
+  pin.setAttribute('role', 'menuitem');
+  pin.append(pinIcon(), el('span', 'mi-label', note.pinned ? 'Відкріпити' : 'Закріпити'));
+  pin.addEventListener('click', () => {
+    closeNoteMenu();
+    togglePin(note.id);
+  });
+  // Background colour: an item like «Видалити»; a click opens the swatches under it.
   const colors = el('div', 'note-colors');
   colors.setAttribute('role', 'group');
   colors.setAttribute('aria-label', 'Колір фону');
-  const colorsHead = el('div', 'note-colors-head');
+  colors.hidden = true;
+  const colorsHead = el('button', 'tb-menu-item');
+  colorsHead.type = 'button';
+  colorsHead.setAttribute('role', 'menuitem');
+  colorsHead.setAttribute('aria-expanded', 'false');
   colorsHead.append(icon('palette'), el('span', 'mi-label', 'Колір фону'));
   const swatches = el('div', 'note-swatches');
   const swatch = (color, label, parent) => {
@@ -669,19 +684,39 @@ function openNoteMenu(note, anchor, row) {
     });
   });
   own.append(add);
-  colors.append(colorsHead, swatches, own);
-  node.append(colors, del);
+  colors.append(swatches, own);
+  node.append(pin, colorsHead, colors, del);
   document.body.append(node);
   const box = anchor.getBoundingClientRect();
-  node.style.left = `${Math.max(8, Math.min(box.right - node.offsetWidth, window.innerWidth - node.offsetWidth - 8))}px`;
-  // Opens upwards when there is no room below the button.
-  const below = box.bottom + 4 + node.offsetHeight <= window.innerHeight - 8;
-  node.style.top = `${below ? box.bottom + 4 : Math.max(8, box.top - 4 - node.offsetHeight)}px`;
+  const position = () => {
+    node.style.left = `${Math.max(8, Math.min(box.right - node.offsetWidth, window.innerWidth - node.offsetWidth - 8))}px`;
+    // Opens upwards when there is no room below the button.
+    const below = box.bottom + 4 + node.offsetHeight <= window.innerHeight - 8;
+    node.style.top = `${below ? box.bottom + 4 : Math.max(8, box.top - 4 - node.offsetHeight)}px`;
+  };
+  position();
+  colorsHead.addEventListener('click', () => {
+    colors.hidden = !colors.hidden;
+    colorsHead.setAttribute('aria-expanded', String(!colors.hidden));
+    position();
+    if (!colors.hidden) (swatches.querySelector('[aria-pressed="true"]') || swatches.firstChild).focus();
+  });
   anchor.setAttribute('aria-expanded', 'true');
   noteMenu = { node, anchor };
   document.addEventListener('mousedown', outsideNoteMenu, true);
   document.addEventListener('keydown', noteMenuKey, true);
-  (swatches.querySelector('[aria-pressed="true"]') || swatches.firstChild).focus();
+  pin.focus();
+}
+
+function pinIcon() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'ico pin-ico');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', PIN_PATH);
+  svg.append(path);
+  return svg;
 }
 
 const NOTE_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'];

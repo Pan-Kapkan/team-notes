@@ -460,7 +460,7 @@ function showMessage(kind, extra = {}) {
   close.addEventListener('click', closeGame);
   const actions = el('div', 'actions');
   actions.append(start, close);
-  box.append(actions, el('p', 'bg-hint muted', '← → — рухати відро, пробіл — почати, Esc — вийти'));
+  box.append(actions, el('p', 'bg-hint muted', 'Пробіл — почати, Esc — вийти'));
   setTimeout(() => start.focus(), 0);
 }
 

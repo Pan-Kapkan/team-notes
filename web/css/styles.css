@@ -465,7 +465,7 @@ img.avatar { object-fit: cover; background: var(--border); }
 .rich-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem;
   padding: 0.3rem 0.4rem; border-bottom: 1px solid var(--border); background: var(--subtle);
-  border-radius: 8px 8px 0 0; position: sticky; top: calc(var(--topbar-h) + var(--mybar-h)); z-index: 2;
+  border-radius: 8px 8px 0 0; position: sticky; top: calc((var(--topbar-h) + var(--mybar-h)) / var(--page-zoom, 1)); z-index: 2;
 }
 /* Minimal icon toolbar: no frames, muted icons, highlighted on hover */
 .tb-btn {
@@ -638,7 +638,7 @@ body.is-dragging { user-select: none; cursor: grabbing; }
 /* Folders and the «+ Нова нотатка» bar stay under the top bar while the list scrolls */
 .sticky-bar {
   position: sticky;
-  top: var(--topbar-h);
+  top: calc(var(--topbar-h) / var(--page-zoom, 1)); /* lengths inside a zoomed page are scaled */
   z-index: 20;
   margin: 0 -1rem 0.35rem;
   padding: 0 1rem;
@@ -798,7 +798,9 @@ body.is-dragging { user-select: none; cursor: grabbing; }
 [data-bg="blue"] { --bg-tint: var(--c-blue); }
 [data-bg="purple"] { --bg-tint: var(--c-purple); }
 [data-bg="gray"] { --bg-tint: var(--c-gray); }
-.note-colors { padding: 0.3rem 0.5rem 0.45rem; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); margin: 0.2rem 0; }
+.note-colors { padding: 0.35rem 0.5rem 0.45rem 2.15rem; }
+.note-colors[hidden] { display: none; }
+.pin-ico { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
 .note-colors-head { display: flex; align-items: center; gap: 0.55rem; font-size: 0.9rem; color: var(--text); padding: 0.15rem 0 0.4rem; }
 .note-colors-head .ico { width: 1.05rem; height: 1.05rem; color: var(--muted); }
 .note-swatches { display: flex; gap: 0.35rem; flex-wrap: wrap; }
@@ -836,7 +838,7 @@ body.mark-resizing, body.mark-resizing * { cursor: nwse-resize !important; user-
 /* (no visible corner mark: the diagonal cursor shows that the corner scales the element) */
 /* «+» in the bottom left corner, mirroring the bucket on the right */
 .margin-add {
-  position: fixed; left: 35px; bottom: 21px; z-index: 26; width: 56px; height: 56px; padding: 0;
+  position: fixed; left: 22px; bottom: 18px; z-index: 26; width: 56px; height: 56px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   border: 0; background: none; color: var(--muted); cursor: pointer; transition: transform 0.15s, color 0.15s;
 }
@@ -907,7 +909,7 @@ body[data-tab="team"] main.container { padding-top: 0.6rem; }
 /* Own notes without a greeting: the folders come a little closer to the top bar */
 body.no-greeting[data-tab="my"] main.container { padding-top: 0.9rem; }
 /* List view of own notes: a wider centred column (cards 832 px) */
-body[data-tab="my"]:not(.notes-grid) main.container { max-width: 864px; }
+body[data-tab="my"]:not(.notes-grid) main.container { max-width: 764px; }
 .profile-name { margin-bottom: 0.2rem; }
 .profile-folders { margin: 1.25rem 0 1rem; border-bottom: 1px solid var(--border); flex: none; }
 .profile-folders[hidden] { display: none; }
@@ -1006,7 +1008,8 @@ body[data-tab="my"]:not(.notes-grid) main.container { max-width: 864px; }
 @media (max-width: 480px) { .view-btn-label { display: none; } }
 
 /* Grid view: equal columns filled by JS (shortest column first) */
-body.notes-grid[data-tab="my"] main.container { max-width: 1120px; }
+/* The grid page is shown at 90%: folders, buttons and cards (not the top bar, bucket or margins) */
+body.notes-grid[data-tab="my"] main.container { max-width: 1120px; zoom: 0.9; --page-zoom: 0.9; }
 .note-list.grid { flex-direction: row; align-items: flex-start; gap: 0.75rem; }
 .grid-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 .note-list.grid .note-row { margin-left: 0; }
@@ -1019,8 +1022,9 @@ body.notes-grid[data-tab="my"] main.container { max-width: 1120px; }
 .note-list.grid .note-row:hover .drag-handle, .note-list.grid .drag-handle:focus-visible { opacity: 0.8; }
 .note-list.grid .note { padding: 0.85rem 0.9rem 0.85rem 1.4rem; }
 /* Buttons on their own top row, on the right; the title starts on the next line, full width */
-.note-list.grid .note-head { flex-direction: column; align-items: stretch; gap: 0.15rem; }
-.note-list.grid .note-tools { order: 0; align-self: flex-end; margin: -0.45rem -0.5rem 0 0; }
+.note-list.grid .note-head { flex-direction: column; align-items: stretch; gap: 0; }
+/* The buttons row sits up in the corner, the title follows it closely */
+.note-list.grid .note-tools { order: 0; align-self: flex-end; margin: -0.68rem -0.72rem -0.15rem 0; }
 .note-list.grid .note-head .note-title { order: 1; }
 .note-list.grid .note-body.collapsed { max-height: 14em; }
 
