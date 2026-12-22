@@ -39,8 +39,13 @@
   </header>
 
   <main class="container">
-    <section id="screen-loading" class="card screen">
-      <p class="loading">Завантаження…</p>
+    <section id="screen-loading" class="screen" aria-busy="true">
+      <span class="sr-only">Завантаження</span>
+      <div class="skeleton-list" aria-hidden="true">
+        <div class="skel-card"><i></i><i></i><i></i></div>
+        <div class="skel-card"><i></i><i></i></div>
+        <div class="skel-card"><i></i><i></i><i></i></div>
+      </div>
     </section>
 
     <section id="screen-signin" class="card screen" hidden>
@@ -109,6 +114,7 @@
 
       <div id="tab-team" class="tab-panel" hidden>
         <div id="team-list-view">
+          <h2 class="team-heading">Сторінки учасників:</h2>
           <p id="team-status" class="status" role="status" aria-live="polite"></p>
           <div id="team-list" class="team-list"></div>
         </div>

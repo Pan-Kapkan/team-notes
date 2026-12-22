@@ -204,6 +204,24 @@ function showHome(home, fresh) {
 
 // ---------- Errors ----------
 
+// Grey placeholders in the shape of what is loading (note cards, team members, lines).
+// They fade in only after 0.3 s (CSS), so a quick load shows nothing at all.
+function skeleton(kind, count) {
+  const wrap = el('div', `skeleton-list skeleton-${kind}`);
+  wrap.setAttribute('aria-hidden', 'true');
+  const lines = [3, 2, 3, 2];
+  for (let i = 0; i < count; i += 1) {
+    const item = el('div', kind === 'member' ? 'skel-card skel-member' : kind === 'line' ? 'skel-line' : 'skel-card');
+    if (kind === 'member') item.append(el('b'), el('i'));
+    else if (kind === 'note') for (let j = 0; j < lines[i % lines.length]; j += 1) item.append(el('i'));
+    wrap.append(item);
+  }
+  const box = el('div', 'skeleton-box');
+  box.setAttribute('aria-busy', 'true');
+  box.append(el('span', 'sr-only', 'Завантаження'), wrap);
+  return box;
+}
+
 function setStatus(el, text, kind = '') {
   el.textContent = text;
   el.dataset.kind = kind;
@@ -1037,7 +1055,8 @@ function showTeamList() {
 
 async function loadTeam() {
   const status = $('team-status');
-  setStatus(status, state.team ? '' : 'Завантаження…');
+  setStatus(status, '');
+  if (!state.team) $('team-list').replaceChildren(skeleton('member', 4));
   try {
     const team = await listTeam();
     if (state.tab !== 'team' || state.profileEmail) return; // user moved on
@@ -1160,7 +1179,7 @@ async function openProfile(email) {
     showMargins(seen.user);
   } else {
     if (known) $('profile-card').replaceChildren(el('h2', 'profile-name', known.name));
-    setStatus(status, 'Завантаження…');
+    $('profile-notes').replaceChildren(skeleton('note', 3));
   }
   try {
     const profile = await getProfile(email);
@@ -2311,7 +2330,8 @@ async function openVersions() {
   $('versions-list').replaceChildren();
   $('versions-preview').replaceChildren();
   $('btn-versions-restore').disabled = true;
-  setStatus($('versions-status'), 'Завантаження…');
+  setStatus($('versions-status'), '');
+  $('versions-list').replaceChildren(skeleton('line', 4));
   $('versions-dialog').showModal();
   try {
     const list = await listNoteVersions(id);
