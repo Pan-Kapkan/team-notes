@@ -261,21 +261,27 @@ function isValidDay_(value) {
 
 /** Background colours a note may have ('' = none). The site picks the shades per theme. */
 var NOTE_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'gray'];
+var NOTE_CUSTOM_COLOR_RE = /^#[0-9a-f]{8}$/; // own colour from the picker: #rrggbbaa
+
+function isNoteColor_(text) {
+  return NOTE_COLORS.indexOf(text) !== -1 || NOTE_CUSTOM_COLOR_RE.test(text);
+}
 
 function noteColor_(value) {
-  var text = cellText_(value).trim();
-  return NOTE_COLORS.indexOf(text) === -1 ? '' : text;
+  var text = cellText_(value).trim().toLowerCase();
+  return isNoteColor_(text) ? text : '';
 }
 
 /**
  * Action `setNoteColor`: sets the background colour of the author's own note
- * (one of NOTE_COLORS) or removes it (''). updated_at is not changed. Returns the note.
+ * (one of NOTE_COLORS or an own '#rrggbbaa') or removes it (''). updated_at is not changed. Returns the note.
  */
 function actionSetNoteColor_(user, payload) {
   var id = payload && typeof payload.id === 'string' ? payload.id : '';
   if (!id) throw apiError_('VALIDATION', 'Missing note id');
   var color = payload.color === null || payload.color === undefined ? '' : payload.color;
-  if (typeof color !== 'string' || (color && NOTE_COLORS.indexOf(color) === -1)) {
+  if (typeof color === 'string') color = color.trim().toLowerCase();
+  if (typeof color !== 'string' || (color && !isNoteColor_(color))) {
     throw apiError_('VALIDATION', 'Unknown colour');
   }
   return withLock_(function () {

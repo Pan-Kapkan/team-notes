@@ -522,7 +522,7 @@ img.avatar { object-fit: cover; background: var(--border); }
 .mi-strike .mi-label, .mi-strike .mi-mark { text-decoration: line-through; }
 .mi-code .mi-label { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
 .tb-menu-color, .tb-menu-emoji { display: grid; gap: 0.2rem; min-width: 0; }
-.tb-menu-color { grid-template-columns: repeat(4, 2.2rem); }
+.tb-menu-color { grid-template-columns: repeat(8, 2.2rem); }
 .tb-menu-emoji { grid-template-columns: repeat(8, 2.2rem); }
 .swatch, .emoji-btn {
   width: 2.2rem; height: 2.2rem; border: 0; border-radius: 6px; background: none; cursor: pointer;
@@ -880,7 +880,7 @@ body[data-tab="team"] main.container { padding-top: 0.6rem; }
 .rain-layer[hidden] { display: none; }
 .rain-canvas { position: absolute; inset: 0; display: block; }
 .rain-bucket {
-  position: absolute; right: 58px; bottom: 39px; width: 56px; height: 56px; padding: 0; border: 0;
+  position: absolute; right: 35px; bottom: 21px; width: 56px; height: 56px; padding: 0; border: 0;
   background: none; cursor: pointer; pointer-events: auto; color: var(--muted);
   transition: transform 0.15s;
 }
@@ -951,3 +951,76 @@ body[data-tab="team"] main.container { padding-top: 0.6rem; }
 @media (prefers-reduced-motion: reduce) {
   .bucket-game, .bg-field, .bg-panel { transition: none; }
 }
+
+/* View tools next to «+ Нова нотатка»: sorting and list / grid */
+.view-tools { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
+.view-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.view-btn {
+  display: inline-flex; align-items: center; gap: 0.35rem; height: 2.1rem; padding: 0 0.55rem;
+  border: 0; background: transparent; color: var(--icon); font: inherit; font-size: 0.88rem; cursor: pointer;
+}
+#btn-sort { border: 1px solid var(--border); border-radius: 8px; }
+.view-btn .ico { width: 1.1rem; height: 1.1rem; }
+.view-btn:hover, .view-btn:focus-visible { background: var(--hover); color: var(--text); outline: none; }
+.view-btn.active { color: var(--accent); }
+.view-switch .view-btn.active { background: var(--hover); }
+#btn-sort.active { border-color: var(--accent-border); }
+.sort-menu .tb-menu-item.active, .sort-menu .tb-menu-item.active .ico { color: var(--accent); }
+.sort-hint { margin: 0.2rem 0.6rem 0.25rem; font-size: 0.78rem; }
+@media (max-width: 480px) { .view-btn-label { display: none; } }
+
+/* Grid view: equal columns filled by JS (shortest column first) */
+body.notes-grid[data-tab="my"] main.container { max-width: 1120px; }
+.note-list.grid { flex-direction: row; align-items: flex-start; gap: 0.75rem; }
+.grid-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+.note-list.grid .note-row { margin-left: 0; }
+.note-list.grid .drag-handle {
+  position: absolute; z-index: 1; left: 0.1rem; top: 0.15rem; margin: 0; height: 1.9rem; width: 1.4rem; opacity: 0;
+}
+.note-list.grid .note-row:hover .drag-handle, .note-list.grid .drag-handle:focus-visible { opacity: 0.8; }
+.note-list.grid .note { padding: 0.85rem 0.9rem 0.85rem 1.25rem; }
+.note-list.grid .note-head { flex-wrap: wrap; }
+.note-list.grid .note-body.collapsed { max-height: 14em; }
+
+/* Own colours: note background laid over the card, swatches, the colour wheel */
+:root .card.note[data-bg="custom"], :root[data-theme="dark"] .card.note[data-bg="custom"] {
+  background: linear-gradient(var(--note-bg), var(--note-bg)), var(--card);
+  border-color: color-mix(in srgb, var(--note-bg-solid) 40%, var(--border));
+}
+.bg-swatch[data-bg="custom"] {
+  background: linear-gradient(var(--note-bg), var(--note-bg)), var(--card);
+  border-color: color-mix(in srgb, var(--note-bg-solid) 60%, var(--border));
+}
+.note-swatches-own { margin-top: 0.4rem; }
+.bg-swatch-add {
+  display: inline-flex; align-items: center; justify-content: center; color: var(--muted);
+  background: var(--card); border: 1px dashed var(--muted);
+}
+.bg-swatch-add .ico { width: 0.85rem; height: 0.85rem; stroke-width: 2.4; }
+.swatch-add { display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+.swatch-add .ico { width: 1rem; height: 1rem; stroke-width: 2.4; }
+.color-picker {
+  position: fixed; z-index: 70; width: 13.5rem; padding: 0.75rem;
+  background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 12px;
+  box-shadow: 0 10px 30px var(--shadow); display: flex; flex-direction: column; gap: 0.5rem;
+}
+.cp-title { font-weight: 600; font-size: 0.92rem; }
+.cp-wheel { position: relative; width: 168px; height: 168px; align-self: center; cursor: crosshair; touch-action: none; }
+.cp-wheel canvas { display: block; border-radius: 50%; }
+.cp-knob {
+  position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%;
+  border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45); pointer-events: none;
+}
+.cp-slider { display: grid; grid-template-columns: 1fr auto; gap: 0.1rem 0.5rem; font-size: 0.8rem; }
+.cp-slider input { grid-column: 1 / -1; grid-row: 2; width: 100%; accent-color: var(--accent); }
+.cp-label { color: var(--muted); }
+.cp-value { color: var(--muted); text-align: right; }
+.cp-preview { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8rem; }
+.cp-swatch {
+  width: 2.2rem; height: 1.4rem; border-radius: 6px; border: 1px solid var(--border);
+  background-image: conic-gradient(#ccc 25%, #fff 0 50%, #ccc 0 75%, #fff 0); background-size: 10px 10px;
+  background-blend-mode: normal;
+}
+.cp-actions { display: flex; gap: 0.4rem; }
+.note-list.grid .note-head .note-title { flex: 1 1 5rem; overflow-wrap: break-word; }
+.note-list.grid .note-tools { margin-left: auto; }

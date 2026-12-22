@@ -264,7 +264,7 @@ function startMove(event, node, mark) {
 function renderTools() {
   if (!tools) return;
   tools.replaceChildren();
-  if (!current || current.user.me) return; // nobody writes on their own margins
+  if (!current) return; // the owner writes on their own margins too
   tools.append(el('span', 'mark-tools-label muted', 'Залишити на полях:'));
   const text = button('btn btn-ghost btn-small', 'text', 'Залишити текст на полях профілю', 'Текст');
   text.addEventListener('click', () => openMarkDialog('text'));
@@ -346,7 +346,9 @@ function openMarkDialog(kind, mark = null) {
   box.type = 'checkbox';
   box.checked = mark ? mark.anonymous : false;
   anon.append(box, el('span', '', 'Залишити анонімно (ім’я ніхто не побачить)'));
-  form.append(anon, status);
+  if (current.user.me) box.checked = false; // on one's own margins anonymity makes no sense
+  else form.append(anon);
+  form.append(status);
 
   const actions = el('div', 'actions');
   const save = el('button', 'btn', 'Зберегти');

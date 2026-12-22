@@ -3,7 +3,7 @@
  * of someone else's profile. Everyone in the team sees them.
  *  - The author may edit (text/picture, anonymity, place) or delete their own marks.
  *  - The profile owner may move or delete any mark on their profile, but not edit it.
- *  - Nobody can leave marks on their own profile.
+ *  - The owner can leave marks on their own profile too (never anonymous there).
  *  - Anonymous marks: the author is kept in the sheet (so they can edit their mark), but
  *    is never returned to anyone; the API only says whether the mark is the caller's own.
  * Pictures and drawings are small data URLs stored right in the sheet cell.
@@ -50,7 +50,7 @@ function actionSaveMark_(user, payload) {
       var kind = cellText_(row.kind);
       var fields = {
         data: validateMarkData_(kind, payload.data),
-        anonymous: anonymous,
+        anonymous: anonymous && normalizeEmail_(row.profile_email) !== user.email,
         side: place.side, x: place.x, y: place.y, w: place.w,
         updated_at: now
       };
@@ -61,7 +61,7 @@ function actionSaveMark_(user, payload) {
 
     var profileKey = typeof payload.profile === 'string' ? payload.profile.trim() : '';
     var member = findMemberByKey_(profileKey.indexOf('@') === -1 ? { id: profileKey } : { email: profileKey });
-    if (member.email === user.email) throw apiError_('VALIDATION', 'Marks are left on colleagues\u2019 profiles');
+    if (member.email === user.email) anonymous = false; // own margins: always signed
     var newKind = typeof payload.kind === 'string' ? payload.kind : '';
     if (MARK_KINDS.indexOf(newKind) === -1) throw apiError_('VALIDATION', 'Unknown mark kind');
     var count = readRows_('ProfileMarks').filter(function (r) {

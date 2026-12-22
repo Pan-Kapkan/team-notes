@@ -2,12 +2,13 @@
 import {
   me, listMyNotes, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote, setNoteDeadline, setNoteColor,
   listFolders, saveFolder, deleteFolder, reorderFolders, setGeneralFolderName, listNoteVersions,
-  listTeam, getProfile, updateProfile, listScores, submitScore,
+  listTeam, getProfile, updateProfile, savePalettes, listScores, submitScore,
   ApiError,
 } from './api.js';
 import { renderRich, toggleTodo } from './rich.js';
 import { createRichEditor } from './editor.js';
 import { icon } from './icons.js';
+import { openColorPicker, isCustomColor, rgbaOf } from './colorpicker.js';
 import { initMargins, showMargins, hideMargins } from './margins.js';
 import { initBucket, setBucketVisible } from './bucket.js';
 import { initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenProfile, signOut } from './auth.js';
@@ -20,6 +21,8 @@ const BODY_MAX = 10000;
 const DRAFT_KEY = 'tn_note_draft'; // unsaved note kept across a forced re-sign-in
 const THEME_KEY = 'tn_theme'; // 'light' (default) or 'dark'
 const FOLDER_KEY = 'tn_folder'; // the folder open in «Мої нотатки» ('' = all notes)
+const VIEW_KEY = 'tn_view'; // 'list' (default) or 'grid'
+const SORT_KEY = 'tn_sort'; // '' = own order, 'deadline' | 'color' | 'created'
 
 const state = {
   user: null,
@@ -32,8 +35,27 @@ const state = {
   profile: null, // { user, notes } of the open profile
   editingId: null, // null = new note
   expanded: new Set(), // ids of long notes opened with «Показати повністю»
+  view: storedValue(VIEW_KEY, ['list', 'grid'], 'list'),
+  sort: storedValue(SORT_KEY, ['', 'deadline', 'color', 'created'], ''), // only changes the view
   busy: false,
 };
+
+function storedValue(key, allowed, fallback) {
+  try {
+    const value = localStorage.getItem(key);
+    return allowed.includes(value) ? value : fallback;
+  } catch (err) {
+    return fallback;
+  }
+}
+
+function storeValue(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch (err) {
+    // Private mode: the choice lasts until the page is reloaded.
+  }
+}
 
 function storedFolderId() {
   try {
@@ -142,7 +164,6 @@ function showHome(user) {
   state.folders = null;
   state.team = null;
   setUserBox(user);
-  $('welcome-title').textContent = greetingText(user);
   showScreen('home');
   closeEditor();
   openRoute(routeFromHash());
@@ -255,8 +276,9 @@ function selectTab(name, email = null) {
   state.tab = name;
   state.profileEmail = name === 'team' ? email : null;
   hideMargins();
-  $('welcome-title').hidden = name !== 'my'; // the greeting belongs to own notes only
+  renderGreeting();
   document.body.dataset.tab = name;
+  if (state.view === 'grid') window.dispatchEvent(new Event('resize')); // the page column changes width
   document.querySelectorAll('#main-tabs .tab').forEach((btn) => {
     const active = btn.dataset.tab === name;
     btn.classList.toggle('active', active);
@@ -343,7 +365,7 @@ function renderMyNote(note) {
   const row = el('div', `note-row${note.pinned ? ' pinned' : ''}`);
   row.dataset.id = note.id;
   const card = el('article', `card note${note.pinned ? ' pinned' : ''}`);
-  if (note.color) card.dataset.bg = note.color;
+  paintNoteBg(card, note.color);
   const head = el('div', 'note-head');
   head.append(el('h3', 'note-title', note.title || 'Без назви'));
 
@@ -372,7 +394,7 @@ function renderMyNote(note) {
 // Notes on a profile page: always public, author is the profile owner.
 function renderProfileNote(note) {
   const card = el('article', 'card note');
-  if (note.color) card.dataset.bg = note.color;
+  paintNoteBg(card, note.color);
   const head = el('div', 'note-head');
   head.append(el('h3', 'note-title', note.title || 'Без назви'));
   card.append(head, noteBody(note));
@@ -607,11 +629,10 @@ function openNoteMenu(note, anchor, row) {
   const colorsHead = el('div', 'note-colors-head');
   colorsHead.append(icon('palette'), el('span', 'mi-label', 'Колір фону'));
   const swatches = el('div', 'note-swatches');
-  ['', ...NOTE_COLORS].forEach((color) => {
+  const swatch = (color, label, parent) => {
     const sw = el('button', `bg-swatch${color ? '' : ' bg-swatch-none'}`);
     sw.type = 'button';
-    if (color) sw.dataset.bg = color;
-    const label = color ? NOTE_COLOR_NAMES[color] : 'Без кольору';
+    paintNoteBg(sw, color);
     sw.title = label;
     sw.setAttribute('aria-label', label);
     sw.setAttribute('aria-pressed', String((note.color || '') === color));
@@ -619,9 +640,32 @@ function openNoteMenu(note, anchor, row) {
       closeNoteMenu();
       chooseNoteColor(note.id, color);
     });
-    swatches.append(sw);
+    parent.append(sw);
+  };
+  ['', ...NOTE_COLORS].forEach((color) => swatch(color, color ? NOTE_COLOR_NAMES[color] : 'Без кольору', swatches));
+  // Second row: own colours (up to 8, newest first) and «+» for the colour wheel.
+  const own = el('div', 'note-swatches note-swatches-own');
+  ownColors('note').forEach((hex) => swatch(hex, `Свій колір ${hex.slice(0, 7)}`, own));
+  const add = el('button', 'bg-swatch bg-swatch-add');
+  add.type = 'button';
+  add.title = 'Свій колір: колірне коло й прозорість';
+  add.setAttribute('aria-label', add.title);
+  add.append(icon('plus'));
+  add.addEventListener('click', () => {
+    closeNoteMenu();
+    openColorPicker({
+      anchor,
+      title: 'Колір фону нотатки',
+      initial: isCustomColor(note.color) ? note.color : ownColors('note')[0] || '',
+      alpha: 0.35,
+      onPick: (hex) => {
+        addOwnColor('note', hex);
+        chooseNoteColor(note.id, hex);
+      },
+    });
   });
-  colors.append(colorsHead, swatches);
+  own.append(add);
+  colors.append(colorsHead, swatches, own);
   node.append(colors, del);
   document.body.append(node);
   const box = anchor.getBoundingClientRect();
@@ -641,6 +685,47 @@ const NOTE_COLOR_NAMES = {
   red: 'Червоний', orange: 'Помаранчевий', yellow: 'Жовтий', green: 'Зелений',
   blue: 'Синій', purple: 'Фіолетовий', gray: 'Сірий',
 };
+
+// A base colour is a name (shades per theme in CSS); an own colour is '#rrggbbaa' laid over the card.
+function paintNoteBg(node, color) {
+  delete node.dataset.bg;
+  node.style.removeProperty('--note-bg');
+  node.style.removeProperty('--note-bg-solid');
+  if (!color) return;
+  if (isCustomColor(color)) {
+    node.dataset.bg = 'custom';
+    node.style.setProperty('--note-bg', rgbaOf(color));
+    node.style.setProperty('--note-bg-solid', rgbaOf(`${color.slice(0, 7)}ff`));
+  } else if (NOTE_COLORS.includes(color)) {
+    node.dataset.bg = color;
+  }
+}
+
+// Own colours mixed in the colour wheel: up to 8 per kind ('note' background, 'text'), newest first.
+const OWN_COLORS_MAX = 8;
+
+function ownColors(kind) {
+  const palettes = (state.user && state.user.palettes) || {};
+  return Array.isArray(palettes[kind]) ? palettes[kind].filter(isCustomColor) : [];
+}
+
+let paletteTimer = null;
+
+function addOwnColor(kind, hex) {
+  if (!state.user || !isCustomColor(hex)) return;
+  const palettes = { note: ownColors('note'), text: ownColors('text') };
+  palettes[kind] = [hex, ...palettes[kind].filter((c) => c !== hex)].slice(0, OWN_COLORS_MAX);
+  state.user.palettes = palettes;
+  clearTimeout(paletteTimer);
+  paletteTimer = setTimeout(async () => {
+    try {
+      await savePalettes(state.user.palettes);
+    } catch (err) {
+      if (handleSessionError(err)) return;
+      setStatus($('my-status'), `Свої кольори не збережено. ${errorText(err)}`, 'error');
+    }
+  }, 300);
+}
 
 // Background colour from the ⋮ menu: shown at once, saved in the background.
 async function chooseNoteColor(id, color) {
@@ -859,9 +944,21 @@ const AVATAR_FILE_MAX = 15 * 1024 * 1024;
 // undefined = photo unchanged, a data URL = new photo, '' = reset to the Google photo.
 let avatarDraft;
 
-// The heading above "My notes": the user's own phrase or the default greeting.
+// The heading above "My notes": the default greeting, the user's own phrase,
+// or nothing at all when the user cleared it (then everything below moves up).
+function defaultGreeting(user) {
+  return `Привіт, ${user.name}!`;
+}
+
 function greetingText(user) {
-  return (user.greeting || '').trim() || `Привіт, ${user.name}!`;
+  if (!user || user.greeting_hidden) return '';
+  return (user.greeting || '').trim() || defaultGreeting(user);
+}
+
+function renderGreeting() {
+  const text = greetingText(state.user);
+  $('welcome-title').textContent = text;
+  $('welcome-title').hidden = state.tab !== 'my' || !text; // the greeting belongs to own notes only
 }
 
 function profileFormValues() {
@@ -945,8 +1042,8 @@ function openProfileDialog() {
   renderAvatarPreview();
   $('profile-name').value = user.name || '';
   $('profile-bio').value = user.bio || '';
-  $('profile-greeting').value = user.greeting || '';
-  $('profile-greeting').placeholder = `Привіт, ${user.name}!`;
+  $('profile-greeting').value = greetingText(user);
+  $('profile-greeting').placeholder = 'Порожньо — без привітання';
   $('profile-form').dataset.initial = JSON.stringify(profileFormValues());
   setStatus($('profile-form-status'), '');
   setProfileFormBusy(false);
@@ -978,7 +1075,10 @@ async function submitProfile(event) {
   const values = profileFormValues();
   const name = values.name.trim().replace(/\s+/g, ' ');
   const bio = values.bio.trim();
-  const greeting = values.greeting.trim().replace(/\s+/g, ' ');
+  const typed = values.greeting.trim().replace(/\s+/g, ' ');
+  // The untouched default text stays "default", so it follows a new name; '' hides the greeting.
+  const untouched = !state.user.greeting && !state.user.greeting_hidden && typed === defaultGreeting(state.user);
+  const greeting = untouched ? null : typed;
   const status = $('profile-form-status');
 
   if (!name) return setStatus(status, 'Вкажіть ім’я.', 'error');
@@ -997,10 +1097,11 @@ async function submitProfile(event) {
     $('profile-dialog').close();
     state.user = {
       ...state.user, name: user.name, bio: user.bio, avatar: user.avatar,
-      greeting: user.greeting !== undefined ? user.greeting : greeting,
+      greeting: user.greeting !== undefined ? user.greeting : (greeting || ''),
+      greeting_hidden: user.greeting_hidden !== undefined ? user.greeting_hidden : greeting === '',
     };
     setUserBox(state.user);
-    $('welcome-title').textContent = greetingText(state.user);
+    renderGreeting();
     state.team = null;
     if (state.profile && state.profile.user.email === user.email) {
       state.profile = { ...state.profile, user };
@@ -1038,10 +1139,16 @@ function generalName() {
 
 function renderMyNotes() {
   const list = $('my-list');
-  const notes = visibleNotes();
+  const notes = displayNotes();
   const form = $('note-editor');
-  if (form.parentNode === list) $('my-bar').after(form); // keep the open editor out of the rebuild
-  list.replaceChildren(...notes.map(renderMyNote));
+  if (list.contains(form)) $('my-bar').after(form); // keep the open editor out of the rebuild
+  const grid = state.view === 'grid';
+  list.classList.toggle('grid', grid);
+  list.classList.toggle('sorted', Boolean(state.sort));
+  const rows = notes.map(renderMyNote);
+  if (grid) layoutGrid(list, rows);
+  else list.replaceChildren(...rows);
+  renderViewTools();
   if (!form.hidden && state.editingId) placeEditor();
   if (state.myNotes && notes.length === 0) {
     list.append(el('p', 'empty muted',
@@ -1049,6 +1156,161 @@ function renderMyNotes() {
   }
   updateClamps(list);
   renderFolders();
+}
+
+// ---------- View: list or grid, sorting ----------
+
+// Sorting only changes what is shown: the own order (sort_order) is kept, so turning
+// the sorting off brings it back. Pinned notes stay on top either way.
+const SORTS = {
+  deadline: { label: 'За дедлайном', short: 'Дедлайн' },
+  color: { label: 'За кольором', short: 'Колір' },
+  created: { label: 'За датою запису', short: 'Дата' },
+};
+
+function colorRank(color) {
+  if (!color) return 1000;
+  const named = NOTE_COLORS.indexOf(color);
+  if (named !== -1) return named;
+  return 10 + hexHue(color); // own colours after the base ones, by hue
+}
+
+function hexHue(hex) {
+  const n = parseInt(hex.slice(1, 7), 16);
+  const r = (n >> 16) / 255;
+  const g = ((n >> 8) & 255) / 255;
+  const b = (n & 255) / 255;
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  if (!d) return 400; // greys at the end
+  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return ((h * 60) + 360) % 360;
+}
+
+function compareNotes(a, b) {
+  if (state.sort === 'deadline') {
+    if (!a.deadline !== !b.deadline) return a.deadline ? -1 : 1;
+    return (a.deadline || '').localeCompare(b.deadline || '');
+  }
+  if (state.sort === 'color') return colorRank(a.color || '') - colorRank(b.color || '');
+  if (state.sort === 'created') return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+  return 0;
+}
+
+// Notes of the open folder as shown: own order, or sorted (pinned first in both cases).
+function displayNotes() {
+  const notes = visibleNotes();
+  if (!state.sort) return notes;
+  const pinned = notes.filter((n) => n.pinned).sort(compareNotes);
+  const rest = notes.filter((n) => !n.pinned).sort(compareNotes);
+  return [...pinned, ...rest];
+}
+
+const GRID_MIN_COL = 210; // px
+const GRID_MAX_COLS = 4;
+
+// Grid: equal columns; each note goes to the shortest column, in order, so pinned notes
+// (they come first) take the tops of the columns.
+function layoutGrid(list, rows) {
+  const gap = 12;
+  const width = list.clientWidth || list.parentElement.clientWidth;
+  const count = Math.max(1, Math.min(GRID_MAX_COLS, Math.floor((width + gap) / (GRID_MIN_COL + gap))));
+  const columns = Array.from({ length: count }, () => el('div', 'grid-col'));
+  list.replaceChildren(...columns);
+  rows.forEach((row) => {
+    let target = columns[0];
+    columns.forEach((col) => { if (col.offsetHeight < target.offsetHeight) target = col; });
+    target.append(row);
+  });
+  list.dataset.cols = String(count);
+}
+
+let gridTimer = null;
+
+function relayoutGrid() {
+  if (state.view !== 'grid' || state.tab !== 'my' || !state.myNotes) return;
+  const list = $('my-list');
+  const cols = Math.max(1, Math.min(GRID_MAX_COLS, Math.floor((list.clientWidth + 12) / (GRID_MIN_COL + 12))));
+  if (String(cols) !== list.dataset.cols) renderMyNotes();
+}
+
+function setView(view) {
+  if (state.view === view) return;
+  state.view = view;
+  storeValue(VIEW_KEY, view);
+  applyViewWidth();
+  renderMyNotes();
+}
+
+// The grid gets a wider page column; the water and the bucket follow it.
+function applyViewWidth() {
+  document.body.classList.toggle('notes-grid', state.view === 'grid');
+  window.dispatchEvent(new Event('resize'));
+}
+
+function setSort(sort) {
+  state.sort = state.sort === sort ? '' : sort; // the same choice again turns sorting off
+  storeValue(SORT_KEY, state.sort);
+  renderMyNotes();
+}
+
+function renderViewTools() {
+  const sortBtn = $('btn-sort');
+  sortBtn.replaceChildren(icon('sort'), el('span', 'view-btn-label', state.sort ? SORTS[state.sort].short : 'Сортування'));
+  sortBtn.classList.toggle('active', Boolean(state.sort));
+  sortBtn.title = state.sort ? `${SORTS[state.sort].label}. Натисніть ще раз на нього в меню, щоб повернути свій порядок` : 'Сортування';
+  $('btn-view-list').classList.toggle('active', state.view === 'list');
+  $('btn-view-grid').classList.toggle('active', state.view === 'grid');
+  $('btn-view-list').setAttribute('aria-pressed', String(state.view === 'list'));
+  $('btn-view-grid').setAttribute('aria-pressed', String(state.view === 'grid'));
+}
+
+let sortMenu = null;
+
+function closeSortMenu() {
+  if (!sortMenu) return;
+  sortMenu.remove();
+  sortMenu = null;
+  $('btn-sort').setAttribute('aria-expanded', 'false');
+  document.removeEventListener('mousedown', outsideSortMenu, true);
+  document.removeEventListener('keydown', sortMenuKey, true);
+}
+
+function outsideSortMenu(event) {
+  if (sortMenu && !sortMenu.contains(event.target) && !$('btn-sort').contains(event.target)) closeSortMenu();
+}
+
+function sortMenuKey(event) {
+  if (event.key !== 'Escape') return;
+  closeSortMenu();
+  $('btn-sort').focus();
+}
+
+function toggleSortMenu() {
+  if (sortMenu) { closeSortMenu(); return; }
+  const node = el('div', 'tb-menu sort-menu');
+  node.setAttribute('role', 'menu');
+  Object.entries(SORTS).forEach(([key, info]) => {
+    const item = el('button', `tb-menu-item${state.sort === key ? ' active' : ''}`);
+    item.type = 'button';
+    item.setAttribute('role', 'menuitemcheckbox');
+    item.setAttribute('aria-checked', String(state.sort === key));
+    item.append(icon(state.sort === key ? 'check' : 'sort'), el('span', 'mi-label', info.label));
+    item.addEventListener('click', () => { closeSortMenu(); setSort(key); });
+    node.append(item);
+  });
+  node.append(el('p', 'sort-hint muted', state.sort
+    ? 'Ще раз на обране — повернути свій порядок'
+    : 'Ваш порядок збережеться'));
+  document.body.append(node);
+  const box = $('btn-sort').getBoundingClientRect();
+  node.style.left = `${Math.max(8, Math.min(box.right - node.offsetWidth, window.innerWidth - node.offsetWidth - 8))}px`;
+  node.style.top = `${box.bottom + 4}px`;
+  sortMenu = node;
+  $('btn-sort').setAttribute('aria-expanded', 'true');
+  document.addEventListener('mousedown', outsideSortMenu, true);
+  document.addEventListener('keydown', sortMenuKey, true);
+  node.querySelector('.tb-menu-item')?.focus();
 }
 
 // ---------- Folders ----------
@@ -1458,6 +1720,7 @@ function dragHandle(note, card) {
 }
 
 function shiftNote(id, delta) {
+  if (state.sort) return; // sorted view: the own order is not changed
   const visible = visibleNotes().map((n) => n.id);
   const from = visible.indexOf(id);
   const to = from + delta;
@@ -1506,7 +1769,8 @@ function startDrag(event, row, handle) {
   event.preventDefault();
   const list = $('my-list');
   const pinned = row.classList.contains('pinned');
-  const startOrder = Array.from(list.querySelectorAll('.note-row')).map((n) => n.dataset.id);
+  const grid = state.view === 'grid';
+  const startOrder = visibleNotes().map((n) => n.id);
   let lastY = event.clientY;
   let lastX = event.clientX;
   let moved = false;
@@ -1525,9 +1789,9 @@ function startDrag(event, row, handle) {
   document.body.classList.add('is-dragging');
   document.body.append(ghost, line);
 
-  // Rows of the same group (pinned / not pinned) that the note can move between.
-  const peers = () => Array.from(list.querySelectorAll('.note-row'))
-    .filter((n) => n.classList.contains('pinned') === pinned);
+  // Rows of the same group (pinned / not pinned) that the note can move between, in order.
+  const peers = () => visibleNotes().filter((n) => Boolean(n.pinned) === pinned)
+    .map((n) => rowOf(n.id)).filter(Boolean);
 
   function folderUnder() {
     const nav = $('folder-tabs').getBoundingClientRect();
@@ -1550,13 +1814,14 @@ function startDrag(event, row, handle) {
     ghost.style.left = `${lastX}px`;
     ghost.style.top = `${lastY}px`;
     setDropFolder(folderUnder());
-    if (dropFolder || lastY < stickyBottom()) {
-      line.hidden = true;
+    if (dropFolder || lastY < stickyBottom() || state.sort) {
+      line.hidden = true; // a sorted view only lets notes go to folders
       dropBefore = undefined;
       return;
     }
-    // The note goes in front of the first row whose middle is below the pointer.
     const rows = peers();
+    if (grid) { updateGrid(rows); return; }
+    // The note goes in front of the first row whose middle is below the pointer.
     let before = null;
     for (const other of rows) {
       const box = other.getBoundingClientRect();
@@ -1572,6 +1837,27 @@ function startDrag(event, row, handle) {
     line.style.left = `${box.left}px`;
     line.style.width = `${box.width}px`;
     line.style.top = `${y - 1}px`;
+  }
+
+  // Grid: the card under the pointer (or the nearest one); its upper half = in front of it.
+  function updateGrid(rows) {
+    let best = null;
+    let bestDist = Infinity;
+    rows.forEach((other) => {
+      const box = other.querySelector('.note').getBoundingClientRect();
+      const dx = Math.max(box.left - lastX, 0, lastX - box.right);
+      const dy = Math.max(box.top - lastY, 0, lastY - box.bottom);
+      const dist = dx * 3 + dy;
+      if (dist < bestDist) { bestDist = dist; best = other; }
+    });
+    if (!best) { line.hidden = true; dropBefore = undefined; return; }
+    const box = best.querySelector('.note').getBoundingClientRect();
+    const upper = lastY < box.top + box.height / 2;
+    dropBefore = upper ? best : (rows[rows.indexOf(best) + 1] || null);
+    line.hidden = false;
+    line.style.left = `${box.left}px`;
+    line.style.width = `${box.width}px`;
+    line.style.top = `${(upper ? box.top - 6 : box.bottom + 6) - 1}px`;
   }
 
   // Scroll the page while the pointer is near the top or bottom edge,
@@ -1620,15 +1906,18 @@ function startDrag(event, row, handle) {
       return;
     }
     if (!dropped || dropBefore === undefined || dropBefore === row) return;
-    if (dropBefore) dropBefore.before(row);
+    const id = row.dataset.id;
+    const order = startOrder.filter((x) => x !== id);
+    if (dropBefore) order.splice(order.indexOf(dropBefore.dataset.id), 0, id);
     else {
-      const rows = peers();
-      const last = rows[rows.length - 1];
-      if (last && last !== row) last.after(row);
+      // The end of its group: after the last note of the same group.
+      const group = peers().map((r) => r.dataset.id).filter((x) => x !== id);
+      const last = group[group.length - 1];
+      order.splice(last ? order.indexOf(last) + 1 : (pinned ? 0 : order.length), 0, id);
     }
-    const order = Array.from(list.querySelectorAll('.note-row')).map((n) => n.dataset.id);
     if (order.join() === startOrder.join()) return;
     applyVisibleOrder(order);
+    renderMyNotes();
     scheduleOrderSave();
   }
 
@@ -1671,6 +1960,7 @@ function bodyEditor() {
       labelId: 'note-body-label',
       onInput: updateCounter,
       onHistory: openVersions,
+      palette: { get: () => ownColors('text'), add: (hex) => addOwnColor('text', hex) },
     });
   }
   return richEditor;
@@ -1694,7 +1984,7 @@ function openEditor(note = null, statusText = '') {
   updateCounter();
   $('btn-new-note').hidden = true;
   const row = state.editingId && rowOf(state.editingId);
-  if (row) {
+  if (row && state.view !== 'grid') {
     // Edit in place: the form takes the note's spot and the page stays where it was.
     const top = row.getBoundingClientRect().top;
     placeEditor();
@@ -1718,7 +2008,11 @@ function placeEditor() {
   const form = $('note-editor');
   $('my-list').querySelectorAll('.note-row.editing').forEach((r) => r.classList.remove('editing'));
   const row = state.editingId && rowOf(state.editingId);
-  if (row) {
+  if (row && state.view === 'grid') {
+    // Grid columns are narrow: the form opens above the grid, the note is hidden meanwhile.
+    row.classList.add('editing');
+    if ($('my-bar').nextElementSibling !== form) $('my-bar').after(form);
+  } else if (row) {
     row.classList.add('editing');
     if (row.previousElementSibling !== form) row.before(form);
   } else if ($('my-bar').nextElementSibling !== form) {
@@ -1958,6 +2252,16 @@ function bindEvents() {
   });
 
   $('btn-new-note').addEventListener('click', () => openEditor());
+  $('btn-sort').addEventListener('click', toggleSortMenu);
+  $('btn-view-list').replaceChildren(icon('rows'));
+  $('btn-view-grid').replaceChildren(icon('grid'));
+  $('btn-view-list').addEventListener('click', () => setView('list'));
+  $('btn-view-grid').addEventListener('click', () => setView('grid'));
+  document.body.classList.toggle('notes-grid', state.view === 'grid');
+  window.addEventListener('resize', () => {
+    clearTimeout(gridTimer);
+    gridTimer = setTimeout(relayoutGrid, 150);
+  });
   $('user-name').addEventListener('click', openProfileDialog);
   $('btn-avatar-upload').addEventListener('click', () => $('avatar-file').click());
   $('btn-avatar-reset').addEventListener('click', () => {

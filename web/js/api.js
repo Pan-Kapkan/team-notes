@@ -180,6 +180,11 @@ export function updateProfile({ name, bio, greeting, avatar }) {
   return call('updateProfile', payload);
 }
 
+// Own colours mixed in the colour picker: {note: [...], text: [...]}, up to 8 '#rrggbbaa' each.
+export function savePalettes({ note, text }) {
+  return call('savePalettes', { note, text });
+}
+
 // ---------- Profile margins ----------
 // Marks (text, drawings, pictures) that colleagues leave on the side margins of a profile.
 // A mark: { id, kind: 'text'|'draw'|'image', data, side: 'left'|'right', x, y (0..1 of the margin),
