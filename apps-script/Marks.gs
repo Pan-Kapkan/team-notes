@@ -37,13 +37,15 @@ function actionListMarks_(user, payload) {
 /**
  * Action `saveMark`: create a mark on a colleague's profile (no id; payload.profile is their
  * public id or email) or edit one's own mark (with id).
- * Payload: { id?, profile?, kind, data, side, x, y, w, anonymous }. Kind cannot change.
+ * Payload: { id?, profile?, kind, data, side, x, y, w, anonymous, frame? }. Kind cannot change.
+ * frame: text marks only, TRUE = shown in a framed box (default: plain text).
  */
 function actionSaveMark_(user, payload) {
   if (!payload || typeof payload !== 'object') throw apiError_('VALIDATION', 'Missing payload');
   var id = typeof payload.id === 'string' ? payload.id.trim() : '';
   var place = validateMarkPlace_(payload);
   var anonymous = payload.anonymous === true;
+  var frame = payload.frame === true;
 
   return withLock_(function () {
     ensureSheet_('ProfileMarks');
@@ -57,6 +59,7 @@ function actionSaveMark_(user, payload) {
         data: validateMarkData_(kind, payload.data),
         anonymous: anonymous && normalizeEmail_(row.profile_email) !== user.email,
         side: place.side, x: place.x, y: place.y, w: place.w,
+        frame: frame && kind === 'text',
         updated_at: now
       };
       updateRow_('ProfileMarks', row._row, fields);
@@ -85,7 +88,8 @@ function actionSaveMark_(user, payload) {
       created_at: now,
       updated_at: now,
       deleted: false,
-      z: topMarkZ_(member.email) + 1
+      z: topMarkZ_(member.email) + 1,
+      frame: frame && newKind === 'text'
     };
     var rowIndex = appendRow_('ProfileMarks', mark);
     mark._row = rowIndex;
@@ -94,8 +98,9 @@ function actionSaveMark_(user, payload) {
 }
 
 /**
- * Action `moveMark`: {id, side, x, y, w?}. Allowed to the mark's author and the profile owner.
- * w (optional) resizes the mark. The moved mark goes on top of the others.
+ * Action `moveMark`: {id, side, x, y, w?, z?}. Allowed to the mark's author and the profile owner.
+ * w (optional) resizes the mark. The moved mark goes on top of the others, unless z (a number,
+ * used when an earlier move is undone) puts it back in its old place in the stack.
  */
 function actionMoveMark_(user, payload) {
   var id = payload && typeof payload.id === 'string' ? payload.id.trim() : '';
@@ -108,8 +113,13 @@ function actionMoveMark_(user, payload) {
     if (!canManageMark_(row, user)) throw apiError_('NOT_FOUND', 'Mark not found');
     var fields = { side: place.side, x: place.x, y: place.y };
     if (place.w !== undefined) fields.w = place.w;
-    var top = topMarkZ_(normalizeEmail_(row.profile_email));
-    if (markZ_(row) < top || !cellText_(row.z)) fields.z = top + 1;
+    var z = Number(payload.z);
+    if (typeof payload.z === 'number' && isFinite(z) && z >= 0) {
+      fields.z = Math.round(z);
+    } else {
+      var top = topMarkZ_(normalizeEmail_(row.profile_email));
+      if (markZ_(row) < top || !cellText_(row.z)) fields.z = top + 1;
+    }
     updateRow_('ProfileMarks', row._row, fields);
     Object.keys(fields).forEach(function (k) { row[k] = fields[k]; });
     return toMark_(row, user, userNames_());
@@ -126,6 +136,34 @@ function actionDeleteMark_(user, payload) {
     if (!canManageMark_(row, user)) throw apiError_('NOT_FOUND', 'Mark not found');
     updateRow_('ProfileMarks', row._row, { deleted: true, updated_at: nowIso_() });
     return { id: id };
+  });
+}
+
+/**
+ * Action `restoreMark`: {id}. Brings back a deleted mark (undo of a delete or of adding one).
+ * Allowed to the mark's author and the profile owner, while the profile has room.
+ */
+function actionRestoreMark_(user, payload) {
+  var id = payload && typeof payload.id === 'string' ? payload.id.trim() : '';
+  if (!id) throw apiError_('VALIDATION', 'Missing mark id');
+  return withLock_(function () {
+    ensureSheet_('ProfileMarks');
+    var rows = readRowsIfAny_('ProfileMarks');
+    var row = null;
+    for (var i = 0; i < rows.length; i++) {
+      if (cellText_(rows[i].id) === id) { row = rows[i]; break; }
+    }
+    if (!row || !canManageMark_(row, user)) throw apiError_('NOT_FOUND', 'Mark not found');
+    if (isTrue_(row.deleted)) {
+      var profile = normalizeEmail_(row.profile_email);
+      var count = rows.filter(function (r) {
+        return normalizeEmail_(r.profile_email) === profile && !isTrue_(r.deleted);
+      }).length;
+      if (count >= MARKS_PER_PROFILE_MAX) throw apiError_('VALIDATION', 'This profile has too many marks');
+      updateRow_('ProfileMarks', row._row, { deleted: false, updated_at: nowIso_() });
+      row.deleted = false;
+    }
+    return toMark_(row, user, userNames_());
   });
 }
 
@@ -202,6 +240,7 @@ function toMark_(row, user, names) {
     y: num(row.y, 0),
     w: num(row.w, 160),
     z: markZ_(row),
+    frame: isTrue_(row.frame),
     anonymous: anonymous,
     author_name: anonymous ? '' : (names[author] || ''),
     mine: mine,

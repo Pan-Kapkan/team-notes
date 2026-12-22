@@ -812,7 +812,7 @@ body.is-dragging { user-select: none; cursor: grabbing; }
 .bg-swatch-none { background: linear-gradient(135deg, transparent 45%, var(--muted) 45%, var(--muted) 55%, transparent 55%), var(--card); }
 
 /* Profile margins: fixed side areas next to the page column with colleagues' marks */
-.margin-area { position: fixed; z-index: 5; pointer-events: none; }
+.margin-area { position: fixed; z-index: 22; pointer-events: none; } /* above the sticky folders bar (20) */
 .margin-area[hidden] { display: none; }
 .mark {
   position: absolute; pointer-events: auto; border-radius: 8px;
@@ -826,16 +826,14 @@ body.mark-dragging, body.mark-dragging * { cursor: grabbing !important; user-sel
 body.mark-resizing, body.mark-resizing * { cursor: nwse-resize !important; user-select: none; }
 .mark-text { font-size: calc(0.88rem * var(--mark-scale, 1)); }
 .mark-text .mark-note { font-size: inherit; }
+/* Text on the margins is plain by default; «Рамка» puts it in a box */
+.mark-text:not(.framed) .mark-note { background: none; border-color: transparent; box-shadow: none; padding: 0.1rem 0.15rem; }
 /* Corner grip: the diagonal arrow appears on hover; drag to scale */
 .mark-resize {
   position: absolute; right: -5px; bottom: -5px; width: 16px; height: 16px; cursor: nwse-resize;
   touch-action: none; border-radius: 3px;
 }
-.mark-resize::after {
-  content: ''; position: absolute; right: 4px; bottom: 4px; width: 7px; height: 7px;
-  border-right: 2px solid var(--accent); border-bottom: 2px solid var(--accent); opacity: 0; transition: opacity 0.12s;
-}
-.mark:hover .mark-resize::after, .mark.resizing .mark-resize::after { opacity: 1; }
+/* (no visible corner mark: the diagonal cursor shows that the corner scales the element) */
 /* «+» in the bottom left corner, mirroring the bucket on the right */
 .margin-add {
   position: fixed; left: 35px; bottom: 21px; z-index: 26; width: 56px; height: 56px; padding: 0;
@@ -874,10 +872,27 @@ body.mark-resizing, body.mark-resizing * { cursor: nwse-resize !important; user-
 .mark-textarea { width: 100%; resize: vertical; }
 .check-field { display: flex; align-items: center; gap: 0.5rem; margin: 0.75rem 0; cursor: pointer; }
 .draw-canvas {
-  display: block; width: 100%; aspect-ratio: 320 / 220; touch-action: none; cursor: crosshair;
+  display: block; width: 100%; aspect-ratio: 480 / 320; touch-action: none; cursor: crosshair;
   border: 1px dashed var(--border); border-radius: 8px; background: var(--subtle);
 }
-.draw-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.5rem; }
+.draw-canvas[data-tool="fill"] { cursor: cell; }
+.dialog-draw { width: min(560px, calc(100vw - 1.5rem)); }
+.draw-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 0.35rem; margin: 0.5rem 0; }
+.draw-tool {
+  width: 2rem; height: 2rem; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  border: 1px solid transparent; border-radius: 8px; background: none; color: var(--icon); cursor: pointer;
+}
+.draw-tool .ico { width: 1.15rem; height: 1.15rem; }
+.draw-tool:hover, .draw-tool:focus-visible { background: var(--hover); color: var(--text); outline: none; }
+.draw-tool[aria-pressed="true"] { background: var(--hover); color: var(--accent); border-color: var(--accent-border); }
+.draw-tool:disabled { opacity: 0.35; cursor: default; background: none; }
+.draw-sep { width: 1px; height: 1.4rem; background: var(--border); margin: 0 0.2rem; }
+.pen-custom {
+  position: relative; display: inline-block; overflow: hidden;
+  background: conic-gradient(#f44, #fd4, #4d6, #4cf, #66f, #d4f, #f44);
+}
+.pen-custom[style*="--pen-custom"] { background: var(--pen-custom); }
+.pen-custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
 .pen-swatch { width: 1.35rem; height: 1.35rem; border-radius: 50%; border: 1px solid var(--border); cursor: pointer; padding: 0; }
 .pen-swatch[aria-pressed="true"], .pen-size[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--card), 0 0 0 3.5px var(--accent); }
 .pen-size { width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 1px solid var(--border); background: var(--card); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
@@ -1003,10 +1018,10 @@ body.notes-grid[data-tab="my"] main.container { max-width: 1120px; }
 .note-list.grid .drag-handle .ico { width: 0.95rem; height: 0.95rem; }
 .note-list.grid .note-row:hover .drag-handle, .note-list.grid .drag-handle:focus-visible { opacity: 0.8; }
 .note-list.grid .note { padding: 0.85rem 0.9rem 0.85rem 1.4rem; }
-/* Buttons float in the top right corner; a long title wraps beside and then under them */
-.note-list.grid .note-head { display: block; }
-.note-list.grid .note-head::after { content: ''; display: block; clear: both; }
-.note-list.grid .note-tools { float: right; margin: -0.35rem -0.5rem 0 0.35rem; }
+/* Buttons on their own top row, on the right; the title starts on the next line, full width */
+.note-list.grid .note-head { flex-direction: column; align-items: stretch; gap: 0.15rem; }
+.note-list.grid .note-tools { order: 0; align-self: flex-end; margin: -0.45rem -0.5rem 0 0; }
+.note-list.grid .note-head .note-title { order: 1; }
 .note-list.grid .note-body.collapsed { max-height: 14em; }
 
 /* Own colours: note background laid over the card, swatches, the colour wheel */
@@ -1049,9 +1064,8 @@ body.notes-grid[data-tab="my"] main.container { max-width: 1120px; }
   background-blend-mode: normal;
 }
 .cp-actions { display: flex; gap: 0.4rem; }
-.note-list.grid .note-head .note-title { overflow-wrap: normal; word-break: normal; }
-/* a single word longer than the card still breaks instead of sticking out */
-.note-list.grid .note { overflow-wrap: anywhere; }
+/* Long words without spaces break inside the card instead of sticking out */
+.note { overflow-wrap: anywhere; min-width: 0; }
 /* Grid cards are narrow: slightly more compact buttons leave the title more room beside them */
 .note-list.grid .note-tools .note-btn, .note-list.grid .note-tools .pin-btn { width: 1.7rem; }
 .note-list.grid .deadline-date { padding-left: 0.3rem; padding-right: 0.3rem; margin-right: 0.15rem; }

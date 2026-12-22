@@ -40,6 +40,7 @@ function getActions_() {
     saveMark: actionSaveMark_,
     moveMark: actionMoveMark_,
     deleteMark: actionDeleteMark_,
+    restoreMark: actionRestoreMark_,
     listScores: actionListScores_,
     submitScore: actionSubmitScore_
   };

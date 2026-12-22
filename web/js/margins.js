@@ -1,7 +1,7 @@
 // Profile margins: colleagues leave text, drawings and pictures on the side margins of a
 // profile. The margins are fixed on screen (they do not scroll) and exist only where the
 // window is wide enough. All user content goes in with textContent / validated data URLs.
-import { listMarks, saveMark, moveMark, deleteMark } from './api.js';
+import { listMarks, saveMark, moveMark, deleteMark, restoreMark } from './api.js';
 import { icon } from './icons.js';
 
 const MIN_MARGIN = 150; // px: narrower margins are not shown (phones, small windows)
@@ -19,6 +19,10 @@ let addMenu = null;
 const W_MIN = 40;
 const W_MAX = 600; // the server accepts 40–600 px
 const TEXT_BASE_W = 180; // text marks scale their font with the width (180 px = normal size)
+// Undo / redo of moves, resizes, deletes and additions, per profile, until the page reloads.
+const histories = new Map(); // profile key -> { undo: [], redo: [] }
+const HISTORY_MAX = 50;
+let historyBusy = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -46,6 +50,7 @@ export function initMargins(options) {
   addButton.hidden = true;
   addButton.addEventListener('click', toggleAddMenu);
   document.body.append(addButton);
+  document.addEventListener('keydown', historyKey);
   areas = {
     left: { node: el('div', 'margin-area margin-left'), box: null },
     right: { node: el('div', 'margin-area margin-right'), box: null },
@@ -69,6 +74,20 @@ export async function showMargins(user) {
   } catch (err) {
     if (hooks.onSessionError(err)) return;
     if (current && current.token === token) hooks.setStatus(hooks.errorText(err), 'error');
+  }
+}
+
+// Reload the marks of the shown profile (after a failed undo, to show the real state).
+async function refreshMarks() {
+  const target = current;
+  if (!target) return;
+  try {
+    const marks = await listMarks(target.key);
+    if (current !== target) return;
+    target.marks = marks;
+    renderMarks();
+  } catch (err) {
+    hooks.onSessionError(err);
   }
 }
 
@@ -169,7 +188,7 @@ function authorText(mark) {
 }
 
 function renderMark(mark) {
-  const node = el('div', `mark mark-${mark.kind}${mark.can_move ? ' movable' : ''}`);
+  const node = el('div', `mark mark-${mark.kind}${mark.can_move ? ' movable' : ''}${mark.frame ? ' framed' : ''}`);
   node.dataset.id = mark.id;
   if (mark.kind === 'text') {
     node.append(el('div', 'mark-note', mark.data));
@@ -218,6 +237,7 @@ async function removeMark(mark) {
   renderMarks();
   try {
     await deleteMark(mark.id);
+    record({ type: 'delete', mark: { ...mark } });
   } catch (err) {
     if (hooks.onSessionError(err)) return;
     if (current) { current.marks = before; renderMarks(); }
@@ -275,11 +295,12 @@ function startMove(event, node, mark) {
       x: Math.round(clamp((pos.left - box.left) / freeX) * 10000) / 10000,
       y: Math.round(clamp((pos.top - box.top) / freeY) * 10000) / 10000,
     };
-    const before = { side: mark.side, x: mark.x, y: mark.y, z: mark.z };
+    const before = placeOf(mark);
     Object.assign(mark, next, { z: topZ() + 1 });
     renderMarks();
     try {
       await moveMark(mark.id, next);
+      record({ type: 'place', id: mark.id, before, after: placeOf(mark) });
     } catch (err) {
       if (hooks.onSessionError(err)) return;
       Object.assign(mark, before);
@@ -334,11 +355,12 @@ function startResize(event, node, mark) {
       y: Math.round(clamp(top / freeY) * 10000) / 10000,
       w: width,
     };
-    const before = { side: mark.side, x: mark.x, y: mark.y, w: mark.w, z: mark.z };
+    const before = placeOf(mark);
     Object.assign(mark, next, { z: topZ() + 1 });
     renderMarks();
     try {
       await moveMark(mark.id, next);
+      record({ type: 'place', id: mark.id, before, after: placeOf(mark) });
     } catch (err) {
       if (hooks.onSessionError(err)) return;
       Object.assign(mark, before);
@@ -349,6 +371,86 @@ function startResize(event, node, mark) {
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onUp);
+}
+
+// ---------- Undo / redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y) ----------
+
+function placeOf(mark) {
+  return { side: mark.side, x: mark.x, y: mark.y, w: mark.w, z: mark.z || 0 };
+}
+
+function historyOf(key) {
+  if (!histories.has(key)) histories.set(key, { undo: [], redo: [] });
+  return histories.get(key);
+}
+
+function record(entry) {
+  if (!current) return;
+  const h = historyOf(current.key);
+  h.undo.push(entry);
+  if (h.undo.length > HISTORY_MAX) h.undo.shift();
+  h.redo.length = 0;
+}
+
+function typingTarget(target) {
+  return target instanceof Element
+    && Boolean(target.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]'));
+}
+
+function historyKey(event) {
+  if (!current || areas.left.node.hidden && areas.right.node.hidden) return;
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+  // event.code: the same physical keys work in the Ukrainian layout too.
+  const redo = (event.code === 'KeyZ' && event.shiftKey) || event.code === 'KeyY';
+  if (event.code !== 'KeyZ' && event.code !== 'KeyY') return;
+  // Text fields and the note editor keep their own undo; dialogs too.
+  if (typingTarget(event.target) || document.querySelector('dialog[open]')) return;
+  const h = historyOf(current.key);
+  if (!(redo ? h.redo : h.undo).length) return;
+  event.preventDefault();
+  stepHistory(redo);
+}
+
+async function stepHistory(redo) {
+  if (historyBusy || !current) return;
+  const target = current;
+  const h = historyOf(target.key);
+  const entry = (redo ? h.redo : h.undo).pop();
+  if (!entry) return;
+  historyBusy = true;
+  const find = (id) => target.marks.find((m) => m.id === id);
+  try {
+    if (entry.type === 'place') {
+      const mark = find(entry.id);
+      if (!mark) throw new Error('gone');
+      const to = redo ? entry.after : entry.before;
+      Object.assign(mark, to);
+      renderMarks();
+      await moveMark(mark.id, to);
+    } else {
+      // Undo of a delete and redo of an addition bring the mark back; the other two remove it.
+      const bringBack = (entry.type === 'delete') !== redo;
+      if (bringBack) {
+        const restored = await restoreMark(entry.mark.id);
+        if (current === target && !find(restored.id)) {
+          target.marks.push({ ...entry.mark, ...restored });
+          renderMarks();
+        }
+      } else {
+        target.marks = target.marks.filter((m) => m.id !== entry.mark.id);
+        renderMarks();
+        await deleteMark(entry.mark.id);
+      }
+    }
+    (redo ? h.undo : h.redo).push(entry);
+  } catch (err) {
+    if (err && err.message === 'gone') return;
+    if (hooks.onSessionError(err)) return;
+    hooks.setStatus(hooks.errorText(err), 'error');
+    if (current === target) refreshMarks();
+  } finally {
+    historyBusy = false;
+  }
 }
 
 // ---------- «+» in the bottom left corner: what to leave on the margins ----------
@@ -437,15 +539,21 @@ function openMarkDialog(kind, mark = null) {
     count();
     const field = el('label', 'field');
     field.append(el('span', '', 'Текст'), area, counter);
-    form.append(field);
+    const frameField = el('label', 'check-field');
+    const frameBox = el('input');
+    frameBox.type = 'checkbox';
+    frameBox.checked = Boolean(mark && mark.frame);
+    frameField.append(frameBox, el('span', '', 'Рамка'));
+    form.append(field, frameField);
     getData = async () => {
       const value = area.value.trim();
       if (!value) throw new Error('Напишіть текст.');
-      return { data: value, w: mark ? mark.w : 180 };
+      return { data: value, w: mark ? mark.w : 180, frame: frameBox.checked };
     };
     setTimeout(() => area.focus(), 0);
   } else if (kind === 'draw') {
     const pad = drawingPad(mark ? mark.data : '');
+    node.classList.add('dialog-draw');
     form.append(pad.node);
     getData = async () => {
       const out = pad.export();
@@ -505,9 +613,10 @@ function openMarkDialog(kind, mark = null) {
     try {
       const saved = await saveMark({
         id: mark ? mark.id : undefined, profile: target.key, kind,
-        data: content.data, w: content.w, anonymous: box.checked, ...placeTo,
+        data: content.data, w: content.w, anonymous: box.checked, frame: content.frame, ...placeTo,
       });
       if (!mark && !saved.z) saved.z = topZ() + 1;
+      if (!mark && current === target) record({ type: 'add', mark: { ...saved } });
       closeMarkDialog();
       if (current !== target) return;
       current.marks = mark
@@ -528,20 +637,43 @@ function openMarkDialog(kind, mark = null) {
   node.showModal();
 }
 
-// A small canvas to draw on with the mouse, pen or finger. Exports a trimmed PNG.
+// A canvas to draw on with the mouse, pen or finger: brush, eraser, fill, line, rectangle,
+// ellipse, any colour, five sizes, undo/redo. Exports a trimmed PNG (WebP if PNG is too big).
+const DRAW_TOOLS = [
+  ['brush', 'brush', 'Пензель'],
+  ['eraser', 'eraser', 'Гумка'],
+  ['fill', 'fill', 'Заливка'],
+  ['line', 'shapeLine', 'Лінія'],
+  ['rect', 'shapeRect', 'Прямокутник'],
+  ['ellipse', 'shapeCircle', 'Коло'],
+];
+const PEN_SIZES = [[2, 'Дуже тонкий'], [4, 'Тонкий'], [8, 'Середній'], [14, 'Товстий'], [24, 'Дуже товстий']];
+
 function drawingPad(existing) {
-  const W = 320;
-  const H = 220;
+  const W = 480;
+  const H = 320;
   const wrap = el('div', 'draw-pad');
   const canvas = el('canvas', 'draw-canvas');
   canvas.width = W;
   canvas.height = H;
-  const ctx = canvas.getContext('2d');
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   let color = PEN_COLORS[6]; // blue reads well on both themes
-  let size = 3;
-  let drawn = false;
+  let size = 4;
+  let tool = 'brush';
+  const undoStack = [];
+  const redoStack = [];
+  const snapshot = () => ctx.getImageData(0, 0, W, H);
+  const remember = () => {
+    undoStack.push(snapshot());
+    if (undoStack.length > 40) undoStack.shift();
+    redoStack.length = 0;
+    syncHistory();
+  };
+  const isBlank = () => {
+    const d = ctx.getImageData(0, 0, W, H).data;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 8) return false;
+    return true;
+  };
 
   if (existing && DATA_URL_RE.test(existing)) {
     const img = new Image();
@@ -550,84 +682,189 @@ function drawingPad(existing) {
       const w = img.width * scale;
       const h = img.height * scale;
       ctx.drawImage(img, (W - w) / 2, (H - h) / 2, w, h);
-      drawn = true;
     };
     img.src = existing;
   }
 
+  const setStroke = () => {
+    ctx.globalCompositeOperation = tool === 'eraser' ? 'destination-out' : 'source-over';
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = size;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+  };
+  const shape = (a, b) => {
+    ctx.beginPath();
+    if (tool === 'line') {
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+    } else if (tool === 'rect') {
+      ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+    } else {
+      ctx.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
+    }
+    ctx.stroke();
+  };
+
+  let start = null;
   let last = null;
+  let base = null; // the picture before a shape is drawn (the shape is redrawn on every move)
   const point = (e) => {
     const r = canvas.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
   };
   canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
     e.preventDefault();
+    const p = point(e);
+    remember();
+    if (tool === 'fill') {
+      floodFill(ctx, W, H, Math.floor(p.x), Math.floor(p.y), color);
+      return;
+    }
     canvas.setPointerCapture(e.pointerId);
-    last = point(e);
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(last.x, last.y, size / 2, 0, Math.PI * 2);
-    ctx.fill();
-    drawn = true;
+    start = p;
+    last = p;
+    setStroke();
+    if (tool === 'brush' || tool === 'eraser') {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, size / 2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      base = snapshot();
+    }
   });
   canvas.addEventListener('pointermove', (e) => {
-    if (!last) return;
+    if (!start) return;
     const p = point(e);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = size;
-    ctx.beginPath();
-    ctx.moveTo(last.x, last.y);
-    ctx.lineTo(p.x, p.y);
-    ctx.stroke();
+    setStroke();
+    if (tool === 'brush' || tool === 'eraser') {
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    } else {
+      ctx.putImageData(base, 0, 0);
+      shape(start, p);
+    }
     last = p;
   });
-  const stop = () => { last = null; };
+  const stop = () => {
+    start = null;
+    base = null;
+    ctx.globalCompositeOperation = 'source-over';
+  };
   canvas.addEventListener('pointerup', stop);
   canvas.addEventListener('pointercancel', stop);
 
-  const bar = el('div', 'draw-tools');
+  const pressed = (list, active) => list.forEach((b) => b.setAttribute('aria-pressed', String(b === active)));
+
+  // Row 1: tools, undo/redo, clear.
+  const toolRow = el('div', 'draw-tools');
+  const toolButtons = [];
+  DRAW_TOOLS.forEach(([name, iconName, label]) => {
+    const b = button('draw-tool', iconName, label);
+    b.setAttribute('aria-pressed', String(name === tool));
+    b.addEventListener('click', () => {
+      tool = name;
+      pressed(toolButtons, b);
+      canvas.dataset.tool = name;
+    });
+    toolButtons.push(b);
+    toolRow.append(b);
+  });
+  canvas.dataset.tool = tool;
+  const undoBtn = button('draw-tool', 'undo', 'Скасувати (Ctrl+Z)');
+  const redoBtn = button('draw-tool', 'redo', 'Повторити (Ctrl+Shift+Z)');
+  const undo = () => {
+    if (!undoStack.length) return;
+    redoStack.push(snapshot());
+    ctx.putImageData(undoStack.pop(), 0, 0);
+    syncHistory();
+  };
+  const redo = () => {
+    if (!redoStack.length) return;
+    undoStack.push(snapshot());
+    ctx.putImageData(redoStack.pop(), 0, 0);
+    syncHistory();
+  };
+  function syncHistory() {
+    undoBtn.disabled = !undoStack.length;
+    redoBtn.disabled = !redoStack.length;
+  }
+  undoBtn.addEventListener('click', undo);
+  redoBtn.addEventListener('click', redo);
+  const clear = el('button', 'btn btn-ghost btn-small draw-clear', 'Очистити');
+  clear.type = 'button';
+  clear.addEventListener('click', () => {
+    if (isBlank()) return;
+    remember();
+    ctx.clearRect(0, 0, W, H);
+  });
+  toolRow.append(el('span', 'draw-sep'), undoBtn, redoBtn, clear);
+  syncHistory();
+
+  // Row 2: colours (the last one is any colour) and sizes.
+  const colorRow = el('div', 'draw-tools');
   const swatches = [];
   PEN_COLORS.forEach((c) => {
     const sw = el('button', 'pen-swatch');
     sw.type = 'button';
     sw.style.background = c;
-    sw.title = 'Колір пензля';
-    sw.setAttribute('aria-label', 'Колір пензля');
+    sw.title = 'Колір';
+    sw.setAttribute('aria-label', 'Колір');
     sw.setAttribute('aria-pressed', String(c === color));
-    sw.addEventListener('click', () => {
-      color = c;
-      swatches.forEach((s) => s.setAttribute('aria-pressed', String(s === sw)));
-    });
+    sw.addEventListener('click', () => { color = c; pressed(swatches, sw); });
     swatches.push(sw);
-    bar.append(sw);
+    colorRow.append(sw);
   });
+  const custom = el('label', 'pen-swatch pen-custom');
+  custom.title = 'Свій колір';
+  const picker = el('input');
+  picker.type = 'color';
+  picker.value = '#ff66aa';
+  picker.setAttribute('aria-label', 'Свій колір');
+  custom.append(picker);
+  const pickCustom = () => {
+    color = picker.value;
+    custom.style.setProperty('--pen-custom', color);
+    pressed(swatches, custom);
+  };
+  picker.addEventListener('input', pickCustom);
+  picker.addEventListener('click', pickCustom);
+  swatches.push(custom);
+  colorRow.append(custom, el('span', 'draw-sep'));
   const sizes = [];
-  [[2, 'Тонкий'], [4, 'Середній'], [8, 'Товстий']].forEach(([s, label]) => {
+  PEN_SIZES.forEach(([s, label]) => {
     const b = el('button', 'pen-size');
     b.type = 'button';
     b.title = label;
     b.setAttribute('aria-label', label);
     b.setAttribute('aria-pressed', String(s === size));
     const dot = el('span');
-    dot.style.width = dot.style.height = `${s + 2}px`;
+    dot.style.width = dot.style.height = `${Math.min(18, s + 2)}px`;
     b.append(dot);
-    b.addEventListener('click', () => {
-      size = s;
-      sizes.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-    });
+    b.addEventListener('click', () => { size = s; pressed(sizes, b); });
     sizes.push(b);
-    bar.append(b);
+    colorRow.append(b);
   });
-  const clear = el('button', 'btn btn-ghost btn-small', 'Очистити');
-  clear.type = 'button';
-  clear.addEventListener('click', () => { ctx.clearRect(0, 0, W, H); drawn = false; });
-  bar.append(clear);
-  wrap.append(canvas, bar);
+  wrap.append(toolRow, canvas, colorRow);
+
+  // Ctrl+Z / Ctrl+Shift+Z (and Ctrl+Y) inside the dialog undo and redo strokes.
+  const onKey = (e) => {
+    if (!wrap.isConnected) { document.removeEventListener('keydown', onKey, true); return; }
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (e.code === 'KeyZ') { e.preventDefault(); e.stopPropagation(); if (e.shiftKey) redo(); else undo(); }
+    else if (e.code === 'KeyY') { e.preventDefault(); e.stopPropagation(); redo(); }
+  };
+  document.addEventListener('keydown', onKey, true);
 
   return {
     node: wrap,
+    wide: true,
     export() {
-      if (!drawn) return null;
+      if (isBlank()) return null;
       const box = inkBox(ctx, W, H);
       if (!box) return null;
       let scale = 1;
@@ -636,13 +873,58 @@ function drawingPad(existing) {
         out.width = Math.max(1, Math.round(box.w * scale));
         out.height = Math.max(1, Math.round(box.h * scale));
         out.getContext('2d').drawImage(canvas, box.x, box.y, box.w, box.h, 0, 0, out.width, out.height);
-        const data = out.toDataURL('image/png');
-        if (data.length <= DATA_MAX) return { data, w: Math.max(40, Math.round(box.w)) };
-        scale *= 0.75;
+        const candidates = [out.toDataURL('image/png'), out.toDataURL('image/webp', 0.92), out.toDataURL('image/webp', 0.8)];
+        const data = candidates.find((d) => DATA_URL_RE.test(d) && d.length <= DATA_MAX);
+        if (data) return { data, w: Math.max(40, Math.min(W_MAX, Math.round(box.w))) };
+        scale *= 0.8;
       }
       return null;
     },
   };
+}
+
+// Fills the area of similar colour around (x, y) (tolerance for anti-aliased edges).
+function floodFill(ctx, W, H, x, y, color) {
+  if (x < 0 || y < 0 || x >= W || y >= H) return;
+  const image = ctx.getImageData(0, 0, W, H);
+  const d = image.data;
+  const n = parseInt(color.slice(1, 7), 16);
+  const fill = [n >> 16, (n >> 8) & 255, n & 255, 255];
+  const at = (y * W + x) * 4;
+  const target = [d[at], d[at + 1], d[at + 2], d[at + 3]];
+  const TOL = 48;
+  const same = (i) => {
+    // Transparent pixels match each other whatever their RGB.
+    if (target[3] < 16) return d[i + 3] < 16 + TOL;
+    return Math.abs(d[i] - target[0]) + Math.abs(d[i + 1] - target[1]) + Math.abs(d[i + 2] - target[2])
+      + Math.abs(d[i + 3] - target[3]) <= TOL * 2;
+  };
+  if (fill.every((v, k) => Math.abs(v - target[k]) < 2)) return;
+  const seen = new Uint8Array(W * H);
+  const stack = [x, y];
+  while (stack.length) {
+    const py = stack.pop();
+    let px = stack.pop();
+    while (px >= 0 && !seen[py * W + px] && same((py * W + px) * 4)) px--;
+    px++;
+    let up = false;
+    let down = false;
+    while (px < W && !seen[py * W + px] && same((py * W + px) * 4)) {
+      const i = (py * W + px) * 4;
+      seen[py * W + px] = 1;
+      d[i] = fill[0]; d[i + 1] = fill[1]; d[i + 2] = fill[2]; d[i + 3] = 255;
+      if (py > 0) {
+        const ok = !seen[(py - 1) * W + px] && same(((py - 1) * W + px) * 4);
+        if (ok && !up) { stack.push(px, py - 1); up = true; } else if (!ok) up = false;
+      }
+      if (py < H - 1) {
+        const ok = !seen[(py + 1) * W + px] && same(((py + 1) * W + px) * 4);
+        if (ok && !down) { stack.push(px, py + 1); down = true; } else if (!ok) down = false;
+      }
+      px++;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
 }
 
 // Bounding box of the non-transparent pixels, with a small padding.
