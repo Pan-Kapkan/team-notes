@@ -11,7 +11,7 @@ var SCHEMA = {
   Folders: ['id', 'author_email', 'name', 'created_at', 'updated_at', 'deleted', 'sort_order'],
   NoteVersions: ['id', 'note_id', 'author_email', 'title', 'body', 'created_at'],
   ProfileMarks: ['id', 'profile_email', 'author_email', 'anonymous', 'kind', 'data', 'side', 'x', 'y', 'w',
-    'created_at', 'updated_at', 'deleted', 'z'],
+    'created_at', 'updated_at', 'deleted', 'z', 'frame'],
   Messages: ['id', 'from_email', 'to_email', 'body', 'created_at', 'read_at'],
   Scores: ['game', 'email', 'score', 'created_at']
 };

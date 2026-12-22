@@ -196,24 +196,30 @@ export function listMarks(key) {
 }
 
 // Create (no id, `profile` = colleague's public id) or edit an own mark (with id; kind fixed).
-export function saveMark({ id, profile, kind, data, side, x, y, w, anonymous }) {
-  const payload = { kind, data, side, x, y, w, anonymous: Boolean(anonymous) };
+export function saveMark({ id, profile, kind, data, side, x, y, w, anonymous, frame }) {
+  const payload = { kind, data, side, x, y, w, anonymous: Boolean(anonymous), frame: Boolean(frame) };
   if (id) payload.id = id;
   else payload.profile = profile;
   return call('saveMark', payload);
 }
 
-// Move a mark (its author or the profile owner).
-// Move (and, with w, resize) a mark; it goes on top of the others.
-export function moveMark(id, { side, x, y, w }) {
+// Move (and, with w, resize) a mark (its author or the profile owner); it goes on top of the
+// others, or with z back to its old place in the stack (undo).
+export function moveMark(id, { side, x, y, w, z }) {
   const payload = { id, side, x, y };
   if (w !== undefined) payload.w = w;
+  if (z !== undefined) payload.z = z;
   return call('moveMark', payload);
 }
 
 // Delete a mark (its author or the profile owner).
 export function deleteMark(id) {
   return call('deleteMark', { id });
+}
+
+// Bring back a deleted mark (undo).
+export function restoreMark(id) {
+  return call('restoreMark', { id });
 }
 
 // ---------- Game records ----------

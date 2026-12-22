@@ -2106,7 +2106,7 @@ async function submitEditor(event) {
     setEditorBusy(false);
     closeEditor();
     renderMyNotes();
-    setStatus($('my-status'), 'Збережено.', 'ok');
+    setStatus($('my-status'), '');
   } catch (err) {
     setEditorBusy(false);
     if (errorCode(err) === 'UNAUTHENTICATED') {
