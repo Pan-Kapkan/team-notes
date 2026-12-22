@@ -14,7 +14,11 @@ const PEN_COLORS = ['#e6e8ec', '#1d2330', '#d1342f', '#d9730d', '#e3c45a', '#1f8
 let hooks = { onSessionError: () => false, errorText: (e) => String(e), setStatus: () => {} };
 let current = null; // { key, user, marks, token }
 let areas = null; // { left: {node, box}, right: {node, box} }
-let tools = null; // container of the "leave on margins" buttons
+let addButton = null; // the «+» in the bottom left corner: leave text / a drawing / a picture
+let addMenu = null;
+const W_MIN = 40;
+const W_MAX = 600; // the server accepts 40–600 px
+const TEXT_BASE_W = 180; // text marks scale their font with the width (180 px = normal size)
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,7 +41,11 @@ function button(className, iconName, label, text) {
 
 export function initMargins(options) {
   hooks = { ...hooks, ...options };
-  tools = $('profile-mark-tools');
+  addButton = button('margin-add', 'plus', 'Залишити на полях: текст, малюнок або картинку');
+  addButton.setAttribute('aria-haspopup', 'true');
+  addButton.hidden = true;
+  addButton.addEventListener('click', toggleAddMenu);
+  document.body.append(addButton);
   areas = {
     left: { node: el('div', 'margin-area margin-left'), box: null },
     right: { node: el('div', 'margin-area margin-right'), box: null },
@@ -52,7 +60,6 @@ export function initMargins(options) {
 export async function showMargins(user) {
   const token = {};
   current = { key: user.id || user.email, user, marks: [], token };
-  renderTools();
   layout();
   try {
     const marks = await listMarks(current.key);
@@ -70,7 +77,8 @@ export function hideMargins() {
   closeMarkDialog();
   if (!areas) return;
   Object.values(areas).forEach((a) => { a.node.hidden = true; a.node.replaceChildren(); });
-  if (tools) tools.replaceChildren();
+  closeAddMenu();
+  if (addButton) addButton.hidden = true;
 }
 
 // ---------- Layout ----------
@@ -102,7 +110,8 @@ function layout() {
       });
     }
   });
-  if (tools) tools.hidden = !boxes.left && !boxes.right;
+  if (addButton) addButton.hidden = !current || (!boxes.left && !boxes.right);
+  if (addButton && addButton.hidden) closeAddMenu();
   renderMarks();
 }
 
@@ -119,18 +128,30 @@ function renderMarks() {
   areas.left.node.replaceChildren();
   areas.right.node.replaceChildren();
   if (!current) return;
-  current.marks.forEach((mark) => {
+  // Bottom first: the mark placed, moved or resized last is drawn on top.
+  current.marks.sort((a, b) => (a.z || 0) - (b.z || 0));
+  current.marks.forEach((mark, i) => {
     const side = availableSide(mark.side);
     if (!side) return;
     const node = renderMark(mark);
+    node.style.zIndex = String(i + 1);
     areas[side].node.append(node);
     place(node, mark, areas[side].box);
   });
 }
 
+function topZ() {
+  return current ? current.marks.reduce((top, m) => Math.max(top, m.z || 0), 0) : 0;
+}
+
+function textScale(width) {
+  return Math.min(3, Math.max(0.5, width / TEXT_BASE_W));
+}
+
 function place(node, mark, box) {
   const width = Math.min(mark.w || 160, box.width);
   node.style.width = `${width}px`;
+  if (mark.kind === 'text') node.style.setProperty('--mark-scale', String(textScale(width)));
   const apply = () => {
     const freeX = Math.max(0, box.width - node.offsetWidth);
     const freeY = Math.max(0, box.height - node.offsetHeight);
@@ -178,7 +199,14 @@ function renderMark(mark) {
     bar.addEventListener('pointerdown', (e) => e.stopPropagation());
     node.append(bar);
   }
-  if (mark.can_move) node.addEventListener('pointerdown', (e) => startMove(e, node, mark));
+  if (mark.can_move) {
+    node.addEventListener('pointerdown', (e) => startMove(e, node, mark));
+    // Corner handle: drag to make the mark bigger or smaller.
+    const grip = el('span', 'mark-resize');
+    grip.title = 'Потягніть, щоб змінити розмір';
+    grip.addEventListener('pointerdown', (e) => startResize(e, node, mark));
+    node.append(grip);
+  }
   return node;
 }
 
@@ -205,14 +233,17 @@ function startMove(event, node, mark) {
   const dx = event.clientX - start.left;
   const dy = event.clientY - start.top;
   let moved = false;
-  node.setPointerCapture(event.pointerId);
   const ghostPos = (e) => ({ left: e.clientX - dx, top: e.clientY - dy });
 
+  // Listening on the window: the node changes parents while it moves, which would lose a
+  // pointer capture and make it flicker over other marks.
   const onMove = (e) => {
+    if (e.pointerId !== event.pointerId) return;
     if (!moved && Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) < 4) return;
     if (!moved) {
       moved = true;
       node.classList.add('moving');
+      node.style.zIndex = '1000'; // above every other mark while it moves
       // Moving in window coordinates while dragging, so it can cross to the other margin.
       Object.assign(node.style, { position: 'fixed', left: `${start.left}px`, top: `${start.top}px`, width: `${start.width}px` });
       document.body.append(node);
@@ -222,9 +253,11 @@ function startMove(event, node, mark) {
     node.style.top = `${pos.top}px`;
   };
   const onUp = async (e) => {
-    node.removeEventListener('pointermove', onMove);
-    node.removeEventListener('pointerup', onUp);
-    node.removeEventListener('pointercancel', onUp);
+    if (e.pointerId !== event.pointerId) return;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+    document.body.classList.remove('mark-dragging');
     if (!moved) return;
     node.classList.remove('moving');
     const pos = ghostPos(e);
@@ -242,8 +275,8 @@ function startMove(event, node, mark) {
       x: Math.round(clamp((pos.left - box.left) / freeX) * 10000) / 10000,
       y: Math.round(clamp((pos.top - box.top) / freeY) * 10000) / 10000,
     };
-    const before = { side: mark.side, x: mark.x, y: mark.y };
-    Object.assign(mark, next);
+    const before = { side: mark.side, x: mark.x, y: mark.y, z: mark.z };
+    Object.assign(mark, next, { z: topZ() + 1 });
     renderMarks();
     try {
       await moveMark(mark.id, next);
@@ -254,25 +287,113 @@ function startMove(event, node, mark) {
       hooks.setStatus(hooks.errorText(err), 'error');
     }
   };
-  node.addEventListener('pointermove', onMove);
-  node.addEventListener('pointerup', onUp);
-  node.addEventListener('pointercancel', onUp);
+  document.body.classList.add('mark-dragging');
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
 }
 
-// ---------- "Leave on the margins" buttons ----------
+// Resize by the bottom right corner; pictures keep their proportions (height follows width).
+function startResize(event, node, mark) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const side = availableSide(mark.side);
+  if (!side) return;
+  const box = areas[side].box;
+  const start = node.getBoundingClientRect();
+  const left = start.left - box.left;
+  const top = start.top - box.top;
+  const maxW = Math.max(W_MIN, Math.min(W_MAX, box.width - left));
+  let width = start.width;
+  node.classList.add('resizing');
+  node.style.zIndex = '1000';
+  document.body.classList.add('mark-resizing');
 
-function renderTools() {
-  if (!tools) return;
-  tools.replaceChildren();
-  if (!current) return; // the owner writes on their own margins too
-  tools.append(el('span', 'mark-tools-label muted', 'Залишити на полях:'));
-  const text = button('btn btn-ghost btn-small', 'text', 'Залишити текст на полях профілю', 'Текст');
-  text.addEventListener('click', () => openMarkDialog('text'));
-  const draw = button('btn btn-ghost btn-small', 'brush', 'Намалювати на полях профілю', 'Малюнок');
-  draw.addEventListener('click', () => openMarkDialog('draw'));
-  const image = button('btn btn-ghost btn-small', 'image', 'Додати картинку на поля профілю', 'Картинка');
-  image.addEventListener('click', () => openMarkDialog('image'));
-  tools.append(text, draw, image);
+  const onMove = (e) => {
+    if (e.pointerId !== event.pointerId) return;
+    width = Math.round(Math.min(maxW, Math.max(W_MIN, start.width + (e.clientX - event.clientX))));
+    node.style.width = `${width}px`;
+    if (mark.kind === 'text') node.style.setProperty('--mark-scale', String(textScale(width)));
+  };
+  const onUp = async (e) => {
+    if (e.pointerId !== event.pointerId) return;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+    node.classList.remove('resizing');
+    document.body.classList.remove('mark-resizing');
+    if (!current || Math.abs(width - start.width) < 1) { renderMarks(); return; }
+    // Keep the top left corner where it was.
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    const freeX = Math.max(1, box.width - width);
+    const freeY = Math.max(1, box.height - node.offsetHeight);
+    const next = {
+      side,
+      x: Math.round(clamp(left / freeX) * 10000) / 10000,
+      y: Math.round(clamp(top / freeY) * 10000) / 10000,
+      w: width,
+    };
+    const before = { side: mark.side, x: mark.x, y: mark.y, w: mark.w, z: mark.z };
+    Object.assign(mark, next, { z: topZ() + 1 });
+    renderMarks();
+    try {
+      await moveMark(mark.id, next);
+    } catch (err) {
+      if (hooks.onSessionError(err)) return;
+      Object.assign(mark, before);
+      renderMarks();
+      hooks.setStatus(hooks.errorText(err), 'error');
+    }
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+}
+
+// ---------- «+» in the bottom left corner: what to leave on the margins ----------
+
+function closeAddMenu() {
+  if (!addMenu) return;
+  addMenu.remove();
+  addMenu = null;
+  if (addButton) addButton.setAttribute('aria-expanded', 'false');
+  document.removeEventListener('mousedown', outsideAddMenu, true);
+  document.removeEventListener('keydown', addMenuKey, true);
+}
+
+function outsideAddMenu(event) {
+  if (addMenu && !addMenu.contains(event.target) && !addButton.contains(event.target)) closeAddMenu();
+}
+
+function addMenuKey(event) {
+  if (event.key !== 'Escape') return;
+  closeAddMenu();
+  addButton.focus();
+}
+
+function toggleAddMenu() {
+  if (addMenu) { closeAddMenu(); return; }
+  if (!current) return;
+  const node = el('div', 'tb-menu margin-add-menu');
+  node.setAttribute('role', 'menu');
+  [['text', 'text', 'Текст'], ['draw', 'brush', 'Малюнок'], ['image', 'image', 'Картинка']].forEach(([kind, iconName, label]) => {
+    const item = el('button', 'tb-menu-item');
+    item.type = 'button';
+    item.setAttribute('role', 'menuitem');
+    item.append(icon(iconName), el('span', 'mi-label', label));
+    item.addEventListener('click', () => { closeAddMenu(); openMarkDialog(kind); });
+    node.append(item);
+  });
+  document.body.append(node);
+  const box = addButton.getBoundingClientRect();
+  node.style.left = `${box.left}px`;
+  node.style.top = `${Math.max(8, box.top - 6 - node.offsetHeight)}px`;
+  addMenu = node;
+  addButton.setAttribute('aria-expanded', 'true');
+  document.addEventListener('mousedown', outsideAddMenu, true);
+  document.addEventListener('keydown', addMenuKey, true);
+  node.querySelector('.tb-menu-item').focus();
 }
 
 // ---------- Dialog: new / edit mark ----------
@@ -309,7 +430,7 @@ function openMarkDialog(kind, mark = null) {
     area.maxLength = TEXT_MAX;
     area.rows = 5;
     area.value = mark ? mark.data : '';
-    area.placeholder = 'Напишіть щось колезі…';
+    area.placeholder = current.user.me ? 'Напишіть щось…' : 'Напишіть щось колезі…';
     const counter = el('span', 'counter muted');
     const count = () => { counter.textContent = `${area.value.length} / ${TEXT_MAX}`; };
     area.addEventListener('input', count);
@@ -386,6 +507,7 @@ function openMarkDialog(kind, mark = null) {
         id: mark ? mark.id : undefined, profile: target.key, kind,
         data: content.data, w: content.w, anonymous: box.checked, ...placeTo,
       });
+      if (!mark && !saved.z) saved.z = topZ() + 1;
       closeMarkDialog();
       if (current !== target) return;
       current.marks = mark
@@ -544,7 +666,7 @@ function inkBox(ctx, W, H) {
   return { x, y, w: Math.min(W, maxX + pad + 1) - x, h: Math.min(H, maxY + pad + 1) - y };
 }
 
-// Picks a photo and shrinks it to fit a sheet cell (JPEG, at most 240 px on the long side).
+// Picks a photo and shrinks it to fit a sheet cell (JPEG, at most 480 px on the long side).
 function imagePicker(existing) {
   const wrap = el('div', 'image-pick');
   const preview = el('img', 'image-preview');
@@ -590,7 +712,7 @@ function shrinkImage(file) {
     const img = new Image();
     img.onload = () => {
       URL.revokeObjectURL(url);
-      let side = 240;
+      let side = 480; // sharp enough when the picture is made bigger on the margin
       for (let i = 0; i < 6; i++) {
         const scale = Math.min(1, side / Math.max(img.width, img.height));
         const canvas = document.createElement('canvas');
@@ -600,7 +722,7 @@ function shrinkImage(file) {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        for (const q of [0.85, 0.7, 0.55]) {
+        for (const q of [0.82, 0.7, 0.58, 0.48]) {
           const data = canvas.toDataURL('image/jpeg', q);
           if (data.length <= DATA_MAX) { resolve({ data, w: Math.min(200, canvas.width) }); return; }
         }
