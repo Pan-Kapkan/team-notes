@@ -53,6 +53,12 @@ function actionListPublicNotes_(user) {
  * Action `saveNote`: creates a note (no id) or updates the author's own note.
  * A new note may be put straight into one of the author's folders (`folder_id`);
  * an update keeps the note's folder (use moveNote to change it).
+ *
+ * The site saves in the background and may repeat a request after a lost connection:
+ *  - `new_id` (a UUID made by the site) is the id of a new note; if it already exists as the
+ *    author's own note, the repeat updates it instead of creating a second one;
+ *  - `base_updated_at` is the `updated_at` the edit started from. If the note has changed since
+ *    (on another device), the text being replaced always goes to the version history.
  */
 function actionSaveNote_(user, payload) {
   var note = validateNote_(payload);
@@ -60,13 +66,16 @@ function actionSaveNote_(user, payload) {
     ? null
     : String(payload.id);
 
+  var newId = id ? '' : validateNewId_(payload.new_id);
+
   return withLock_(function () {
     var now = nowIso_();
+    if (newId && idExists_('Notes', newId)) id = newId; // a repeated request
     if (!id) {
       ensureColumns_('Notes');
       var folderId = checkedFolderId_(user, payload.folder_id);
       var created = {
-        id: newId_(),
+        id: newId || newId_(),
         author_email: user.email,
         title: note.title,
         body: note.body,
@@ -83,7 +92,8 @@ function actionSaveNote_(user, payload) {
     }
 
     var row = findOwnNote_(user, id);
-    saveVersion_(user, row, note);
+    var base = typeof payload.base_updated_at === 'string' ? payload.base_updated_at : '';
+    saveVersion_(user, row, note, Boolean(base) && base !== cellText_(row.updated_at));
     updateRow_('Notes', row._row, {
       title: note.title,
       body: note.body,
@@ -182,19 +192,19 @@ var VERSIONS_LIST_MAX = 30;
 /**
  * Before a note changes, keeps its previous title and body in NoteVersions, so the author
  * can bring an older text back. Quick saves in a row (ticking checkboxes, re-saving)
- * add one version per 10 minutes. Call inside withLock_.
+ * add one version per 10 minutes; `always` skips that limit. Call inside withLock_.
  */
-function saveVersion_(user, row, next) {
+function saveVersion_(user, row, next, always) {
   var title = cellText_(row.title);
   var body = cellText_(row.body);
   if (title === next.title && body === next.body) return;
   var id = cellText_(row.id);
   var latest = '';
-  readRowsIfAny_('NoteVersions').forEach(function (v) {
+  readColumns_('NoteVersions', ['note_id', 'created_at']).forEach(function (v) {
     if (cellText_(v.note_id) === id && cellText_(v.created_at) > latest) latest = cellText_(v.created_at);
   });
   var savedAt = cellText_(row.updated_at) || nowIso_();
-  if (latest && new Date(savedAt).getTime() - new Date(latest).getTime() < VERSION_GAP_MS) return;
+  if (!always && latest && new Date(savedAt).getTime() - new Date(latest).getTime() < VERSION_GAP_MS) return;
   ensureSheet_('NoteVersions');
   appendRow_('NoteVersions', {
     id: newId_(),
@@ -344,6 +354,20 @@ function findOwnNote_(user, id) {
     }
   }
   throw apiError_('NOT_FOUND', 'Note not found');
+}
+
+/** An id made by the site for a new note or folder: a UUID, or '' when absent. */
+function validateNewId_(value) {
+  if (value === undefined || value === null || value === '') return '';
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)) {
+    throw apiError_('VALIDATION', 'new_id must be a UUID');
+  }
+  return value;
+}
+
+/** True when any row (anyone's, deleted too) has this id. Call inside withLock_. */
+function idExists_(name, id) {
+  return readRows_(name).some(function (row) { return cellText_(row.id) === id; });
 }
 
 function validateNote_(payload) {

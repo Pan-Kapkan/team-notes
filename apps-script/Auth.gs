@@ -1,5 +1,7 @@
 /**
- * ID token verification and user lookup (CLAUDE.md, "Безпека"):
+ * Who is calling (CLAUDE.md, "Безпека"). A request carries either a session token
+ * (Sessions.gs, the usual case) or a Google ID token (signing in on a new device).
+ * ID token verification and user lookup:
  *  1. tokeninfo via UrlFetchApp; check aud === CLIENT_ID, email_verified === "true", exp in future.
  *  2. Cache the verified result in CacheService (key = token hash, <= 5 min, never past exp).
  *  3. The user must be in Users with active = TRUE, otherwise FORBIDDEN.
@@ -9,17 +11,20 @@ var TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo?id_token=';
 var TOKEN_CACHE_MAX_SECONDS = 300;
 
 /**
- * Returns the verified, active user { email, name, role } for the token.
- * The email from the token is the only source of who is acting.
+ * Returns the verified, active user { email, name, role, picture, session } for the request.
+ * The email behind the token is the only source of who is acting. `session` is the hash of
+ * the session token, or '' when the caller came with a Google ID token.
  */
-function authenticate_(idToken) {
-  var identity = verifyIdToken_(idToken);
+function authenticate_(request) {
+  var bySession = request.session !== undefined && request.session !== null && request.session !== '';
+  var identity = bySession ? verifySession_(request.session) : verifyIdToken_(request.idToken);
   var user = findActiveUser_(identity.email);
   if (!user) {
     throw apiError_('FORBIDDEN', 'User is not allowed: ' + identity.email);
   }
   if (!user.name) user.name = identity.name || identity.email;
   user.picture = identity.picture || '';
+  user.session = bySession ? identity.session : '';
   return user;
 }
 

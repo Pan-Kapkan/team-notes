@@ -55,6 +55,15 @@ function actionMe_(user) {
   };
 }
 
+/** Action `bootstrap`: everything the start page needs, in one request. */
+function actionBootstrap_(user) {
+  return {
+    user: actionMe_(user),
+    notes: actionListMyNotes_(user),
+    folders: actionListFolders_(user)
+  };
+}
+
 /** An active member as returned by activeUsers_, or null. */
 function findMember_(email) {
   var found = null;

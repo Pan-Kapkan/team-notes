@@ -22,21 +22,26 @@ function actionListFolders_(user) {
     .map(toFolder_);
 }
 
-/** Action `saveFolder`: creates a folder (no id) or renames the author's own folder. */
+/**
+ * Action `saveFolder`: creates a folder (no id) or renames the author's own folder.
+ * `new_id`: the new folder's id made by the site, safe to repeat (see saveNote).
+ */
 function actionSaveFolder_(user, payload) {
   var name = validateFolderName_(payload);
   var id = payload.id === undefined || payload.id === null || payload.id === '' ? null : String(payload.id);
+  var newId = id ? '' : validateNewId_(payload.new_id);
 
   return withLock_(function () {
     ensureSheet_('Folders');
     var now = nowIso_();
+    if (newId && idExists_('Folders', newId)) id = newId; // a repeated request
     if (!id) {
       var own = ownFolders_(user, readRows_('Folders'));
       if (own.length >= FOLDERS_MAX) {
         throw apiError_('VALIDATION', 'Too many folders (max ' + FOLDERS_MAX + ')');
       }
       var created = {
-        id: newId_(),
+        id: newId || newId_(),
         author_email: user.email,
         name: name,
         created_at: now,
