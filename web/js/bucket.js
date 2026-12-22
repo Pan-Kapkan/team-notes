@@ -378,7 +378,9 @@ function openGame() {
   scoreBox.append(scoreLabel, scoreValue, levelValue);
   const boardTitle = el('h3', 'bg-board-title', 'Рекорди');
   const board = el('ol', 'bg-board');
-  const boardNote = el('p', 'bg-board-note muted', 'Завантаження…');
+  const boardNote = el('p', 'bg-board-note muted', '');
+  // Grey lines while the records load (they appear only after 0.3 s)
+  for (let i = 0; i < 3; i += 1) board.append(el('li', 'skel-line'));
   panel.append(scoreBox, boardTitle, board, boardNote);
 
   overlay.append(field, panel);

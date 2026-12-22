@@ -1097,3 +1097,35 @@ body.notes-grid[data-tab="my"] main.container { max-width: 1008px; }
 #my-bar, .profile-bar { zoom: var(--fs-bar); --page-zoom: var(--fs-bar); }
 .note-list, #team-list, #profile-card, .welcome, #note-editor { zoom: var(--fs-text); --page-zoom: var(--fs-text); }
 .note-list #note-editor { zoom: 1; } /* already inside a scaled list */
+
+/* Loading: grey placeholders in the shape of the content, shown only after 0.3 s */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skeleton-list { display: flex; flex-direction: column; gap: 0.75rem; opacity: 0; animation: skel-in 0.25s ease 0.3s forwards; }
+.skeleton-member { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.skel-card {
+  position: relative; overflow: hidden; padding: 1.1rem 1.2rem;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.skel-card i, .skel-card b, .skel-line {
+  display: block; height: 0.75rem; border-radius: 6px; background: var(--hover); margin: 0.55rem 0;
+}
+.skel-card i:first-child { width: 38%; height: 0.95rem; margin-top: 0; }
+.skel-card i:last-child { margin-bottom: 0; }
+.skel-member { display: flex; align-items: center; gap: 0.85rem; padding: 0.9rem 1rem; }
+.skel-member b { width: 2.6rem; height: 2.6rem; border-radius: 50%; margin: 0; flex: none; }
+.skel-member i { flex: 0 0 45%; height: 0.95rem; margin: 0; }
+.team-list > .skeleton-box { grid-column: 1 / -1; }
+.skel-line { width: 100%; list-style: none; }
+.skel-line:nth-child(2n) { width: 70%; }
+li.skel-line { opacity: 0; animation: skel-in 0.25s ease 0.3s forwards; }
+.skel-card::after {
+  content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 6%, transparent), transparent);
+  animation: skel-shine 1.4s infinite;
+}
+@keyframes skel-in { to { opacity: 1; } }
+@keyframes skel-shine { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .skel-card::after { animation: none; } }
+#screen-loading { max-width: 732px; margin: 1rem auto 0; width: 100%; }
+/* «Команда»: heading above the member cards */
+.team-heading { margin: 0.4rem 0 0.9rem; font-size: 1.05rem; font-weight: 600; zoom: var(--fs-text); }
