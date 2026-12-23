@@ -27,7 +27,8 @@
    - User type: **External** (не Internal — інакше увійдуть лише люди з вашого домену).
    - Назва застосунку, твоя пошта підтримки.
    - Scopes: нічого не додавай (достатньо базових `openid`, `email`, `profile`).
-   - Audience / Publishing status: переведи в **In production**. Для базового входу перевірка Google зазвичай не потрібна. (Альтернатива — режим Testing і додати колег як test users, але тоді є обмеження.)
+   - **Branding** (https://console.cloud.google.com/auth/branding): Application home page `https://<логін>.github.io/<назва-репо>/`, privacy policy `https://<логін>.github.io/<назва-репо>/privacy.html`, authorized domain `<логін>.github.io`. Логотип не додавай: він потребує перевірки бренду.
+   - **Audience** (https://console.cloud.google.com/auth/audience): **Publish app** → статус **In production**. Сайт просить лише ім'я, пошту й фото профілю, тому перевірка Google не потрібна; без перевірки бренду у вікні входу видно домен сайту замість назви. Доступ до сайту й далі визначає аркуш Users.
 3. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
    - Type: **Web application**.
    - Authorized JavaScript origins:
