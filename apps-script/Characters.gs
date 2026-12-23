@@ -62,9 +62,10 @@ function ensureCharacterColumn_() {
   var names = CHARACTERS_.map(function (c) { return c.name; });
   var props = PropertiesService.getScriptProperties();
   var sheet = getSheet_('Users');
-  var version = names.join('|') + '#' + sheet.getMaxRows() + '#tidy1';
-  if (props.getProperty('CHARACTER_LIST') === version && getHeaders_('Users').indexOf('character') !== -1) return;
+  var stamp = function () { return names.join('|') + '#' + sheet.getMaxRows() + '#tidy2'; };
+  if (props.getProperty('CHARACTER_LIST') === stamp() && getHeaders_('Users').indexOf('character') !== -1) return;
   withLock_(function () {
+    tidySheets_();
     ensureColumns_('Users');
     var col = getHeaders_('Users').indexOf('character') + 1;
     var rows = sheet.getMaxRows() - 1;
@@ -75,22 +76,29 @@ function ensureCharacterColumn_() {
       .setHelpText('Персонаж людини на фото команди')
       .build();
     sheet.getRange(2, col, rows, 1).setDataValidation(rule);
-    tidyColumns_();
   });
-  props.setProperty('CHARACTER_LIST', version);
+  props.setProperty('CHARACTER_LIST', stamp());
 }
 
+// Empty rows kept under the data: in Users for people added by hand (the dropdown is already
+// there); elsewhere the site adds rows itself (appendRow_), one spare row is enough.
+var SPARE_ROWS_ = { Users: 20 };
+
 /**
- * Removes the empty columns right of the last filled column on every sheet of the database, so
- * the sheets look tidy. Only columns with nothing in them at all go: a column with a header or any
- * value stays, used by the site or not. ensureColumns_ adds columns again when a new one is needed.
+ * Tidies every sheet of the database: removes the columns right of the last filled column and the
+ * rows under the last filled row, leaving SPARE_ROWS_ empty rows. Only cells with nothing in them
+ * at all go: a column with a header, a row with any value (deleted notes too) stays.
+ * New rows and columns appear again by themselves when they are needed (appendRow_, ensureColumns_).
  * Call inside withLock_.
  */
-function tidyColumns_() {
+function tidySheets_() {
   getSpreadsheet_().getSheets().forEach(function (sheet) {
-    var last = Math.max(sheet.getLastColumn(), 1);
-    var max = sheet.getMaxColumns();
-    if (max > last) sheet.deleteColumns(last + 1, max - last);
+    var lastCol = Math.max(sheet.getLastColumn(), 1);
+    var maxCol = sheet.getMaxColumns();
+    if (maxCol > lastCol) sheet.deleteColumns(lastCol + 1, maxCol - lastCol);
+    var keep = Math.max(sheet.getLastRow(), sheet.getFrozenRows(), 1) + (SPARE_ROWS_[sheet.getName()] || 1);
+    var maxRow = sheet.getMaxRows();
+    if (maxRow > keep) sheet.deleteRows(keep + 1, maxRow - keep);
   });
   headersMemo_ = {};
   rowsMemo_ = {};
