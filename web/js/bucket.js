@@ -111,7 +111,7 @@ export function initBucket(options) {
   document.body.append(layer);
   ambient = {
     layer, canvas, front, bucket, visible: false, raf: 0, last: 0, w: 0, h: 0, dpr: 1,
-    point: -1, phase: 'rest', phaseT: 0, growFor: 4, restFor: 1.5, amp: 0, recoil: 0,
+    point: -1, phase: 'rest', phaseT: 0, pinch: 0, time: 0, growFor: 4, restFor: 1.5, amp: 0, recoil: 0,
     drop: null, splashes: [], seeds: Array.from({ length: SPOTS }, () => Math.random() * Math.PI * 2),
   };
   window.addEventListener('resize', () => { layoutAmbient(); if (game) layoutGame(); });
@@ -204,6 +204,7 @@ function ambientFrame(now) {
   if (now - a.last >= 30) {
     const dt = Math.min(0.1, (now - a.last) / 1000);
     a.last = now;
+    a.time = now / 1000;
     if (!game) stepAmbient(dt);
     drawAmbient(now / 1000);
   }
@@ -219,11 +220,14 @@ function stepAmbient(dt) {
   } else if (a.phase === 'grow') {
     const p = Math.min(1, a.phaseT / a.growFor);
     a.amp = p * p * (3 - 2 * p); // slow start, slow finish: the water gathers
+    a.pinch = Math.max(0, (p - PINCH_FROM) / (1 - PINCH_FROM)) ** 2; // the neck closes faster and faster
     if (p >= 1) {
       // The drop lets go; the water above springs back like jelly.
-      const r = dropRadius(1);
-      a.drop = { x: spotX(a.point), y: hangY(1) + r * 0.2, v: 0, r };
+      const x = spotX(a.point);
+      a.drop = { x, y: surface(x, a.time) + REST + DROP_R * 2.2, v: 0, r: DROP_R };
       a.phase = 'recoil';
+      a.recoil = 1;
+      a.pinch = 0;
       a.phaseT = 0;
     }
   } else if (a.phase === 'recoil') {
@@ -251,57 +255,88 @@ function stepAmbient(dt) {
   a.splashes = a.splashes.filter((sp) => sp.t < (sp.floor ? 1.6 : PLOP_TIME));
 }
 
-const BASE = 5.6; // thickness of the water under the ceiling, px
+const THINNER = 1.4; // the layer (its thickness, waves and sags) is this many times thinner than before
 const WATER_ALPHA = 0.72; // one colour for the water, the gathering drop and the falling drop
 const TAPER = 40; // px: at the left edge the water thins out to nothing
 
-function dropRadius(p) {
-  return 1 + p * 2.25;
+const DROP_R = 3.25; // radius of the drop, px
+const DROP_H = DROP_R * 3.4; // its height from the pointed top to the bottom
+const REST = 2; // px: the swell left on the water when the drop lets go
+const HANG = REST + DROP_H; // how far the water hangs down at that moment
+const SWELL = 11; // half-width of the swell, px
+const PINCH_FROM = 0.78; // part of the gathering time after which the neck starts to form
+
+// The water hanging down at a spot is described by its half-width at each depth z below the edge
+// of the water. A swell is a soft bump: flat where it leaves the water, round at the tip.
+function swellWidth(z, depth, width) {
+  return width * Math.sqrt(Math.max(0, 1 - Math.cbrt(z / depth)));
 }
 
-// The drop starts forming inside the water, a little above its lower edge.
-function hangY(p) {
-  return BASE - 4 + p * 10.5;
+// Half-width of the falling drop (the outline of drawDrop) at height h below its pointed top.
+const DROP_PROFILE = Array.from({ length: 65 }, (_, i) => {
+  const t = i / 64;
+  const s = 1 - t;
+  const top = DROP_R * 2.2;
+  return {
+    h: 3 * s * s * t * top * 0.45 + 3 * s * t * t * (top - DROP_R * 0.4) + t * t * t * (top + DROP_R * 0.2),
+    w: 3 * s * s * t * DROP_R * 0.4 + 3 * s * t * t * DROP_R + t * t * t * DROP_R,
+  };
+});
+
+function dropWidth(h) {
+  const last = DROP_PROFILE[DROP_PROFILE.length - 1];
+  if (h >= last.h) return Math.sqrt(Math.max(0, DROP_R * DROP_R - (h - last.h) ** 2));
+  const i = DROP_PROFILE.findIndex((q) => q.h > h);
+  const p = DROP_PROFILE[i - 1];
+  const q = DROP_PROFILE[i];
+  return p.w + ((q.w - p.w) * (h - p.h)) / (q.h - p.h);
 }
 
-// Lower outline of the gathering drop: a round bottom, with sides that run up into the water.
-function dropEdge(dx, p) {
-  const r = dropRadius(p);
-  const cy = hangY(p);
-  const u = Math.abs(dx) / r;
-  if (u < 1) return cy + r * Math.sqrt(1 - u * u);
-  return cy - (u - 1) * r * 2.4;
+// The gathering water: first a wide low swell, then longer and narrower; near the end a neck forms
+// (pinch 0…1). At pinch = 1 the lower part is exactly the falling drop and the upper part exactly
+// the swell that springs back, so nothing jumps when the drop lets go.
+function hanging() {
+  const a = ambient;
+  const depth = a.amp * HANG;
+  const width = SWELL + 5 * (1 - a.amp);
+  const pinch = a.pinch;
+  return {
+    depth,
+    width,
+    at(z) {
+      const swell = swellWidth(z, depth, width);
+      if (!pinch) return swell;
+      // The two parts meet softly while the neck is still wide (the mean over a few depths around z).
+      const soft = Math.min((1 - pinch) * 3, z, depth - z);
+      let parted = 0;
+      for (let i = -3; i <= 3; i++) {
+        const q = z + (soft * i) / 3;
+        parted += (q < REST ? swellWidth(q, REST, width) : dropWidth(q - REST)) / 7;
+      }
+      return swell + (parted - swell) * pinch;
+    },
+  };
 }
 
-// Smooth maximum: like Math.max, but the corner where the two meet is rounded (k = radius, px).
-function softMax(p, q, k) {
-  const m = Math.max(p, q);
-  return m + k * Math.log(Math.exp((p - m) / k) + Math.exp((q - m) / k));
-}
-
-// Bottom edge of the water at x: slow waves, small sags at the seven spots, the growing drop.
+// Bottom edge of the water at x: slow waves and small sags at the seven spots, and the swell
+// springing back after a drop.
 function surface(x, t) {
   const a = ambient;
-  let y = BASE + 0.8 * Math.sin(x * 0.03 + t * 0.5) + 0.55 * Math.sin(x * 0.071 - t * 0.75 + 1.3)
+  let y = 5.6 + 0.8 * Math.sin(x * 0.03 + t * 0.5) + 0.55 * Math.sin(x * 0.071 - t * 0.75 + 1.3)
     + 0.3 * Math.sin(x * 0.15 + t * 1.05);
   for (let i = 0; i < SPOTS; i++) {
     const dx = x - spotX(i);
     const sag = 1.4 + 0.8 * Math.sin(t * 0.6 + a.seeds[i]);
     y += sag * Math.exp(-(dx * dx) / 220);
   }
-  if (a.point >= 0) {
-    const dx = x - spotX(a.point);
-    if ((a.phase === 'grow' || a.phase === 'rest') && a.amp > 0.01) {
-      // The drop grows out of the water as one smooth shape: a soft union of the water edge
-      // and the drop's round bottom, with a rounded join instead of a ball stuck to the edge.
-      y = softMax(y, dropEdge(dx, a.amp), 1.6);
-    } else if (a.phase === 'recoil') {
-      y += 4 * a.recoil * Math.exp(-(dx * dx) / 70);
-    }
+  y /= THINNER;
+  if (a.point >= 0 && a.phase === 'recoil') {
+    const u = (x - spotX(a.point)) / SWELL;
+    if (Math.abs(u) < 1) y += REST * a.recoil * (1 - u * u) ** 3;
   }
   // The left edge thins out smoothly instead of being cut off.
   const k = Math.min(1, Math.max(0, x / TAPER));
-  return Math.max(1, y) * k * k * (3 - 2 * k);
+  return Math.max(0.7, y) * k * k * (3 - 2 * k);
 }
 
 function drawAmbient(t) {
@@ -314,20 +349,39 @@ function drawAmbient(t) {
   const color = withAlpha(water, WATER_ALPHA);
   ctx.fillStyle = color;
 
-  // The water mass and the drop gathering under it: one shape, so it is all one colour.
+  // The water, the drop gathering under it and the falling drop: one shape filled once, so it is
+  // all one colour, also while the drop is still leaving the water.
   ctx.beginPath();
   ctx.moveTo(0, 0);
-  for (let x = 0; x <= a.w; x += 1) ctx.lineTo(x, surface(x, t));
+  const x0 = a.point >= 0 ? spotX(a.point) : 0;
+  const hang = a.phase === 'grow' && a.amp > 0 ? hanging() : null;
+  const from = hang ? x0 - hang.width : a.w;
+  const to = hang ? x0 + hang.width : a.w;
+  for (let x = 0; x < from; x += 1) ctx.lineTo(x, surface(x, t));
+  if (hang) {
+    const middle = surface(x0, t);
+    const steps = 64;
+    const point = (i, side) => {
+      const k = Math.sin((i / steps) * Math.PI / 2); // denser near the round tip
+      const z = hang.depth * k * k * (2 - k);
+      const x = x0 + side * hang.at(z);
+      const edge = surface(x, t);
+      ctx.lineTo(x, edge + (middle - edge) * (z / hang.depth) + z);
+    };
+    for (let i = 0; i <= steps; i++) point(i, -1);
+    for (let i = steps; i >= 0; i--) point(i, 1);
+  }
+  for (let x = Math.ceil(to); x <= a.w; x += 1) ctx.lineTo(x, surface(x, t));
+  ctx.lineTo(a.w, surface(a.w, t));
   ctx.lineTo(a.w, 0);
   ctx.closePath();
-  ctx.fill();
-
   // The falling drop stretches as it speeds up.
   if (a.drop) {
     const d = a.drop;
     const stretch = 1 + Math.min(0.6, d.v / 1600);
-    drawDrop(ctx, d.x, d.y, d.r / Math.sqrt(stretch), stretch);
+    dropPath(ctx, d.x, d.y, d.r / Math.sqrt(stretch), stretch);
   }
+  ctx.fill();
 
   // In the bucket: the plop from the game, drawn in front of the bucket.
   const front = a.front.getContext('2d');
@@ -360,6 +414,16 @@ function drawAmbient(t) {
       ctx.fill();
     }
   });
+}
+
+// The outline of drawDrop, going the same way round as the water, so an overlap stays filled once.
+function dropPath(ctx, x, y, r, stretch) {
+  const top = r * 2.2 * stretch;
+  ctx.moveTo(x, y - top);
+  ctx.bezierCurveTo(x - r * 0.4, y - top * 0.55, x - r, y - r * 0.4, x - r, y + r * 0.2);
+  ctx.arc(x, y + r * 0.2, r, Math.PI, 0, true);
+  ctx.bezierCurveTo(x + r, y - r * 0.4, x + r * 0.4, y - top * 0.55, x, y - top);
+  ctx.closePath();
 }
 
 // '#79a8ff' or 'rgb(…)' with the given alpha.

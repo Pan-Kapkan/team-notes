@@ -4,7 +4,8 @@
  * cell into the key that the site's photo outlines use (web/js/team-outlines.js).
  *
  * To change the photo or its set of characters:
- *   1. replace web/img/team.jpg and the outlines in web/js/team-outlines.js (keys as below);
+ *   1. replace web/img/team.jpg and the outlines in web/js/team-outlines.js (keys as below), and
+ *      put a square portrait of each character into web/img/characters/<key>.jpg (160 × 160);
  *   2. edit this list (key, English name for the dropdown, other names still recognized);
  *   3. deploy. The dropdown updates itself on the next opening of «Команда».
  * A person whose character is not in the list (or not on the new photo) is simply not on the
@@ -24,6 +25,10 @@ var CHARACTERS_ = [
   { key: 'rizzo', name: 'Rizzo the Rat', aliases: ['Ріццо', 'Rizzo'] }
 ];
 var characterIndex_ = null;
+
+// The site serves the portraits shown next to the dropdown (column character_photo).
+var CHARACTER_PHOTOS_URL_ = 'https://pan-kapkan.github.io/team-notes/img/characters/';
+var CHARACTER_PHOTO_HEADER_ = 'character_photo';
 
 function characterWord_(text) {
   return String(text || '').toLowerCase().replace(/[^0-9a-zа-яіїєґё]/g, '');
@@ -62,8 +67,10 @@ function ensureCharacterColumn_() {
   var names = CHARACTERS_.map(function (c) { return c.name; });
   var props = PropertiesService.getScriptProperties();
   var sheet = getSheet_('Users');
-  var stamp = function () { return names.join('|') + '#' + sheet.getMaxRows() + '#tidy2'; };
-  if (props.getProperty('CHARACTER_LIST') === stamp() && getHeaders_('Users').indexOf('character') !== -1) return;
+  var stamp = function () { return names.join('|') + '#' + sheet.getMaxRows() + '#photo1'; };
+  var headers = getHeaders_('Users');
+  if (props.getProperty('CHARACTER_LIST') === stamp() && headers.indexOf('character') !== -1 &&
+      headers.indexOf(CHARACTER_PHOTO_HEADER_) !== -1) return;
   withLock_(function () {
     tidySheets_();
     ensureColumns_('Users');
@@ -76,8 +83,37 @@ function ensureCharacterColumn_() {
       .setHelpText('Персонаж людини на фото команди')
       .build();
     sheet.getRange(2, col, rows, 1).setDataValidation(rule);
+    ensureCharacterPhotos_(sheet, col, rows);
   });
   props.setProperty('CHARACTER_LIST', stamp());
+}
+
+/**
+ * The column right of `character` shows the chosen character's portrait in every row, new rows
+ * too: one formula in its header cell fills the whole column (nothing is written into the rows).
+ * The lookup table in the formula is built from CHARACTERS_, so it follows the list.
+ */
+function ensureCharacterPhotos_(sheet, col, rows) {
+  var headers = getHeaders_('Users');
+  var photoCol = headers.indexOf(CHARACTER_PHOTO_HEADER_) + 1;
+  if (photoCol < 1) {
+    sheet.insertColumnAfter(col);
+    photoCol = col + 1;
+  }
+  var table = [];
+  CHARACTERS_.forEach(function (c) {
+    [c.name, c.key].concat(c.aliases).forEach(function (n) { table.push('"' + n + '","' + c.key + '"'); });
+    if (c.aliases.length) table.push('"' + c.aliases[0] + ' (' + c.name + ')","' + c.key + '"');
+  });
+  var source = sheet.getRange(2, col, 1, 1).getA1Notation().replace(/\d+$/, '');
+  var range = source + '2:' + source;
+  sheet.getRange(1, photoCol).setFormula('={"' + CHARACTER_PHOTO_HEADER_ + '"; ARRAYFORMULA(IF(LEN(' + range + '), ' +
+    'IFERROR(IMAGE("' + CHARACTER_PHOTOS_URL_ + '" & VLOOKUP(TRIM(' + range + '), {' + table.join(';') + '}, 2, FALSE) & ".jpg", 1), ""), ""))}')
+    .setFontWeight('bold');
+  sheet.setColumnWidth(photoCol, 56);
+  if (rows > 0) sheet.setRowHeights(2, rows, 52);
+  headersMemo_ = {};
+  rowsMemo_ = {};
 }
 
 // Empty rows kept under the data: in Users for people added by hand (the dropdown is already

@@ -243,7 +243,7 @@ body {
 .note { padding: 1rem 1.25rem; }
 
 .note-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
-.note-title { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.note-title { margin: 0; font-size: 1.35rem; line-height: 1.3; overflow-wrap: anywhere; } /* as big as a heading 1 used to be */
 .note-meta { margin: 0.2rem 0 0.5rem; }
 
 .note-body {
@@ -417,8 +417,8 @@ img.avatar { object-fit: cover; background: var(--border); }
 .rich .blk[data-indent="2"] { margin-left: 3em; }
 .rich .blk[data-indent="3"] { margin-left: 4.5em; }
 .rich .blk[data-indent="4"] { margin-left: 6em; }
-.rich .blk[data-type="h1"] { font-size: 1.35em; font-weight: 700; margin: 0.6em 0 0.2em; line-height: 1.3; }
-.rich .blk[data-type="h2"] { font-size: 1.17em; font-weight: 700; margin: 0.5em 0 0.15em; line-height: 1.3; }
+.rich .blk[data-type="h1"] { font-size: 1.17em; font-weight: 700; margin: 0.6em 0 0.2em; line-height: 1.3; }
+.rich .blk[data-type="h2"] { font-size: 1em; font-weight: 700; margin: 0.5em 0 0.15em; line-height: 1.3; }
 .rich .blk[data-type="h3"] { font-size: 1.03em; font-weight: 700; margin: 0.4em 0 0.1em; }
 .rich > .blk:first-child { margin-top: 0; }
 .rich .blk[data-type="ul"], .rich .blk[data-type="ol"] { padding-left: 1.5em; }
@@ -515,8 +515,8 @@ img.avatar { object-fit: cover; background: var(--border); }
 .tb-menu-item.danger, .tb-menu-item.danger .ico { color: var(--error); }
 .mi-label { flex: 1; }
 .mi-hint { color: var(--muted); font-size: 0.78rem; }
-.mi-h1 .mi-label { font-size: 1.2rem; font-weight: 700; }
-.mi-h2 .mi-label { font-size: 1.07rem; font-weight: 700; }
+.mi-h1 .mi-label { font-size: 1.07rem; font-weight: 700; }
+.mi-h2 .mi-label { font-size: 1rem; font-weight: 700; }
 .mi-h3 .mi-label { font-weight: 700; }
 .mi-bold .mi-label { font-weight: 700; }
 .mi-italic .mi-label, .mi-italic .mi-mark { font-style: italic; }
@@ -595,7 +595,6 @@ img.avatar { object-fit: cover; background: var(--border); }
 /* A note is dragged by its empty space: a hand there on hover, a closed hand while dragging */
 .note-row { position: relative; display: flex; align-items: flex-start; }
 .note-row > .note { flex: 1; min-width: 0; }
-.note-row > .note.grab-spot { cursor: grab; }
 .note-row > .note:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .note-row.dragging .note { opacity: 0.6; }
 body.is-dragging, body.is-dragging * { user-select: none; cursor: grabbing !important; }
@@ -1020,7 +1019,7 @@ body.notes-grid[data-tab="my"] main.container { max-width: 1008px; }
 .grid-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 .note-list.grid .note { padding: 0.85rem 0.9rem; }
 /* The title starts at the top, level with the buttons, and wraps before them */
-.note-list.grid .note-tools { margin: -0.4rem -0.55rem 0 0; }
+.note-list.grid .note-tools { margin: -0.4rem -0.45rem 0 0; } /* ⋮ as far from the right edge as from the top */
 /* The middle of the title's first line is level with the middle of the buttons (2rem high, raised by 0.4rem) */
 .note-list.grid .note-title { hyphens: auto; margin-top: calc(-0.4rem + (2rem - 1.5em) / 2); line-height: 1.5; }
 .note-list.grid .note-body.collapsed { max-height: 14em; }
