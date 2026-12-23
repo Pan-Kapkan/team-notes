@@ -186,64 +186,6 @@ function removeUsersCharacterColumns_() {
   rowsMemo_ = {};
 }
 
-/**
- * TEMPORARY, until the sheet Characters is confirmed in the live spreadsheet: after each opening
- * of «Команда» writes to the spreadsheet «Team Notes — character diag» (created once, owned by
- * the script owner) the error, the column names of Users, and for Characters its column names
- * and per row the name, whether the photo cell holds an image and whether nick and email are
- * filled (yes/no only: no emails, no other people's data). Never throws.
- */
-function writeCharacterDiag_(error) {
-  try {
-    var props = PropertiesService.getScriptProperties();
-    var out = [['time', new Date().toISOString()], ['error', error || ''],
-      ['setup', props.getProperty('CHARACTER_SETUP') || '']];
-    try {
-      headersMemo_ = {};
-      var users = getSheet_('Users');
-      out.push(['Users columns', users.getRange(1, 1, 1, users.getLastColumn()).getDisplayValues()[0].join(' | ')]);
-      out.push(['Users size', users.getLastColumn() + ' of ' + users.getMaxColumns() + ' columns, row 2 height ' +
-        users.getRowHeight(2)]);
-      var sheet = findSheet_(CHARACTER_SHEET_);
-      if (!sheet) {
-        out.push(['Characters', 'missing']);
-      } else {
-        var width = sheet.getLastColumn();
-        var heads = sheet.getRange(1, 1, 1, width).getDisplayValues()[0];
-        out.push(['Characters columns', heads.join(' | ')]);
-        var rows = sheet.getLastRow() - 1;
-        if (rows > 0) {
-          var values = sheet.getRange(2, 1, rows, width).getValues();
-          values.forEach(function (r, i) {
-            var cell = {};
-            heads.forEach(function (h, c) { cell[h] = r[c]; });
-            var photo = cell.photo;
-            var isImage = !!(photo && photo.valueType === SpreadsheetApp.ValueType.IMAGE);
-            out.push(['Characters row ' + (i + 2), cellText_(cell.name) + ' | image: ' + isImage +
-              ' | nick: ' + (cellText_(cell.nick).trim() ? 'yes' : 'no') +
-              ' | email: ' + (cellText_(cell.email).trim() ? 'yes' : 'no') + ' | height ' + sheet.getRowHeight(i + 2)]);
-          });
-        }
-      }
-    } catch (readErr) {
-      out.push(['read error', String(readErr && readErr.stack || readErr)]);
-    }
-    var id = props.getProperty('CHARACTER_DIAG_ID');
-    var file = null;
-    try { file = id ? SpreadsheetApp.openById(id) : null; } catch (e) { file = null; }
-    if (!file) {
-      file = SpreadsheetApp.create('Team Notes — character diag');
-      props.setProperty('CHARACTER_DIAG_ID', file.getId());
-    }
-    var diag = file.getSheets()[0];
-    diag.clear();
-    out = out.map(function (r) { return [r[0], "'" + String(r[1]).slice(0, 45000)]; });
-    diag.getRange(1, 1, out.length, 2).setValues(out);
-  } catch (ignored) {
-    // diagnostics must never break the team page
-  }
-}
-
 // Empty rows kept under the data: in Users for people added by hand; elsewhere the site adds
 // rows itself (appendRow_), one spare row is enough.
 var SPARE_ROWS_ = { Users: 20 };
