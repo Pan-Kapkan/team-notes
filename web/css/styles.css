@@ -629,8 +629,10 @@ body.is-dragging, body.is-dragging * { user-select: none; cursor: grabbing !impo
 .topbar-left { display: flex; align-items: center; gap: 1.25rem; min-width: 0; }
 .topbar-right { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
 .topbar .tabs { margin: 0; border-bottom: 0; }
-.topbar .tab { padding: 0.55rem 0.8rem; border-bottom-width: 3px; font-size: 18px; font-weight: 600; }
-.user-chip .user-name-text { font-size: 18px; font-weight: 600; }
+/* The text of the tabs on the same line as «Team Notes» and the name: the 3 px line under a tab is
+   balanced by a transparent 3 px line above it. */
+.topbar .tab { padding: 0.55rem 0.8rem; border-top: 3px solid transparent; border-bottom-width: 3px; font-size: 17.8px; font-weight: 600; }
+.user-chip .user-name-text { font-size: 17.8px; font-weight: 600; }
 .tabs[hidden] { display: none; }
 
 .icon-btn {
@@ -1134,14 +1136,19 @@ body.team-photo-open #site-footer, body.team-photo-open .margin-add { display: n
 .team-photo a path { fill: transparent; pointer-events: all; }
 .team-status { position: absolute; top: 0.75rem; left: 1rem; margin: 0; }
 /* The card next to the pointer: the same card as the team list had */
-.team-person { position: fixed; z-index: 40; width: 340px; margin: 0; padding: 0.8rem 0.9rem; font-size: 0.9rem; pointer-events: none; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
+.team-person { position: fixed; z-index: 40; width: max-content; min-width: 340px; max-width: calc(100vw - 16px); box-sizing: border-box; margin: 0; padding: 0.8rem 0.9rem; font-size: 0.9rem; pointer-events: none; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
 .team-person .member-meta { margin: 0; }
-.team-person-bio { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; }
+/* Sizes on screen: name 16 px, bio and badge 15 px. A long name (with the badge) widens the card; the bio never does. */
+.team-person .member-name { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.team-person-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.team-person-me { flex-shrink: 0; font-size: 15px; font-weight: 600; line-height: 1.3; padding: 0.1rem 0.55rem; border-radius: 999px; background: var(--accent); color: var(--accent-text); white-space: nowrap; }
+.team-person .member-text { flex: 1; }
+.team-person-bio { font-size: 15px; width: 0; min-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; }
 /* Touch screens: the card stands under the photo, the page scrolls if needed */
 .team-stage.touch { justify-content: flex-start; overflow-y: auto; }
 .team-stage.touch .team-photo { height: auto; width: 100%; }
 .team-stage.touch .team-photo-wrap { flex-direction: column; align-items: center; }
-.team-stage.touch .team-person { position: static; pointer-events: auto; width: calc(100% - 1.5rem); max-width: 520px; min-height: 8.5rem; margin: 0.75rem; box-shadow: none; }
+.team-stage.touch .team-person { position: static; pointer-events: auto; width: calc(100% - 1.5rem); min-width: 0; max-width: 520px; min-height: 8.5rem; margin: 0.75rem; box-shadow: none; }
 .team-stage.touch .team-person .btn { margin-top: 0.6rem; }
 .team-stage.touch .team-person.hint { display: flex; align-items: center; justify-content: center; border: 1px dashed #2c323d; border-radius: 12px; }
 .team-person.hint p { margin: 0; color: #9aa2ae; }

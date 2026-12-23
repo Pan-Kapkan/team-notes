@@ -111,15 +111,18 @@ function hitArea(member, shape) {
   return link;
 }
 
-// The same card as the team list had: avatar, name («Це ви» for oneself), up to 6 lines of bio, line breaks kept.
+// The member's card: avatar, name (with «Так-так, це ти)» for oneself), up to 6 lines of bio, line breaks kept.
 function show(member, at) {
   clearTimeout(timer);
   const { card } = parts;
   if (!active || active.id !== member.id) {
     active = member;
     const text = el('div', 'member-text');
-    text.append(el('p', 'member-name', member.name));
-    if (member.me) text.append(el('p', 'member-meta muted', 'Це ви'));
+    // The name and, for oneself, a badge on the same line; a long name widens the card.
+    const head = el('div', 'team-person-head');
+    head.append(el('p', 'member-name', member.name));
+    if (member.me) head.append(el('span', 'team-person-me', 'Так-так, це ти)'));
+    text.append(head);
     if (member.bio) text.append(el('p', 'member-meta muted team-person-bio', member.bio));
     if (!at) {
       const open = el('a', 'btn btn-small', 'Відкрити профіль');
