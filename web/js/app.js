@@ -1116,7 +1116,7 @@ async function prefetchPeople(userId) {
     if (prefetchedFor === userId) prefetchedFor = ''; // try again with the next start of the page
     return;
   }
-  if (!state.user || state.user.id !== userId) return;
+  if (!state.user || state.user.id !== userId || !Array.isArray(data?.team) || !Array.isArray(data.people)) return;
   const changed = JSON.stringify(data.team) !== JSON.stringify(state.team);
   state.team = data.team;
   savePeople(userId, 'team', data.team);
