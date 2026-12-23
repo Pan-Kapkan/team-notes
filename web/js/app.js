@@ -1949,7 +1949,7 @@ function togglePin(id) {
 // ---------- Reordering ----------
 
 // A note is dragged by its empty space: not by its text, buttons, links or checkboxes.
-// Mouse: hovering such a spot shows a hand, pressing and moving drags. Touch: a long press
+// Mouse: the usual arrow on hover; pressing such a spot shows a hand at once, moving drags. Touch: a long press
 // (0.4 s) on such a spot starts the drag. Keyboard: focus the note, Alt + ↑ / ↓.
 // Notes move only within their group: pinned among pinned, the rest among the rest.
 const LONG_PRESS_MS = 400;
@@ -1957,11 +1957,6 @@ const LONG_PRESS_MS = 400;
 function grabNote(note, card, row) {
   card.tabIndex = 0;
   card.setAttribute('aria-roledescription', 'нотатка, яку можна перетягнути');
-  card.addEventListener('pointermove', (event) => {
-    if (event.pointerType === 'touch' || event.buttons) return;
-    card.classList.toggle('grab-spot', isEmptySpot(event));
-  });
-  card.addEventListener('pointerleave', () => card.classList.remove('grab-spot'));
   card.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || state.busy || !isEmptySpot(event)) return;
     if (event.pointerType !== 'touch') { startDrag(event, row); return; }
