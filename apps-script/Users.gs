@@ -145,7 +145,8 @@ function activeUsers_() {
         joined_at: cellText_(row.created_at),
         position: cellText_(row.position).trim(),
         bio: cellText_(row.bio).trim(),
-        avatar: cellText_(row.avatar).trim()
+        avatar: cellText_(row.avatar).trim(),
+        character: characterKey_(row)
       };
     })
     .sort(function (a, b) { return a.name.localeCompare(b.name, 'uk'); });
@@ -162,8 +163,9 @@ function publicNoteCounts_() {
   return counts;
 }
 
-/** Action `listTeam`: active team members with their public note count. */
+/** Action `listTeam`: active team members with their public note count and photo character. */
 function actionListTeam_(user) {
+  ensureCharacterColumn_();
   var counts = publicNoteCounts_();
   return activeUsers_().map(function (member) {
     member.public_notes = counts[member.email] || 0;

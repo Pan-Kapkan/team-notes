@@ -592,29 +592,22 @@ img.avatar { object-fit: cover; background: var(--border); }
 .note-head + .note-body-wrap { margin-top: 0.35rem; }
 .note-body-wrap:last-child { margin-bottom: 0; }
 
-.note-row { position: relative; display: flex; align-items: flex-start; gap: 0.15rem; margin-left: -1.9rem; }
+/* A note is dragged by its empty space: a hand there on hover, a closed hand while dragging */
+.note-row { position: relative; display: flex; align-items: flex-start; }
 .note-row > .note { flex: 1; min-width: 0; }
-.drag-handle {
-  flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
-  width: 1.75rem; height: 2.2rem; margin-top: 0.6rem; padding: 0;
-  border: 0; border-radius: 6px; background: none; color: var(--icon);
-  cursor: grab; touch-action: none; user-select: none; opacity: 0.55;
-}
-.drag-handle .ico { width: 1.15rem; height: 1.15rem; stroke-width: 2.6; }
-.note-row:hover .drag-handle { opacity: 1; }
-.drag-handle:hover, .drag-handle:focus-visible { background: var(--hover); color: var(--text); outline: none; opacity: 1; }
+.note-row > .note.grab-spot { cursor: grab; }
+.note-row > .note:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .note-row.dragging .note { opacity: 0.6; }
-.note-row.dragging .drag-handle { opacity: 1; color: var(--accent); }
-body.is-dragging { user-select: none; cursor: grabbing; }
+body.is-dragging, body.is-dragging * { user-select: none; cursor: grabbing !important; }
 
 .drag-ghost {
   position: fixed; z-index: 70; pointer-events: none;
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 1.9rem; height: 2.3rem; margin: -1.15rem 0 0 -0.95rem;
-  border-radius: 7px; background: var(--card); color: var(--accent);
+  max-width: 220px; margin: 0.6rem 0 0 0.8rem; padding: 0.35rem 0.65rem;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 0.85rem; font-weight: 600;
+  border-radius: 7px; background: var(--card); color: var(--text);
   box-shadow: 0 6px 18px var(--shadow); border: 1px solid var(--accent-border);
 }
-.drag-ghost .ico { width: 1.2rem; height: 1.2rem; stroke-width: 2.6; }
+.drag-ghost:empty { width: 1.2rem; height: 1.2rem; padding: 0; }
 .drag-ghost.over-folder { background: var(--accent); color: var(--accent-text); }
 .drop-line {
   position: fixed; z-index: 15; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none;
@@ -730,11 +723,6 @@ body.is-dragging { user-select: none; cursor: grabbing; }
   #btn-signout { padding: 0.45rem 0.7rem; }
 }
 
-/* Narrow screens: no room left of the cards, the handle takes a thin column instead */
-@media (max-width: 790px) {
-  .note-row { margin-left: -0.6rem; gap: 0; }
-  .drag-handle { width: 1.3rem; margin-top: 0.5rem; }
-}
 
 /* Menu marks left of the text: bullet dot, «1.», checkbox */
 .ico.ico-dot { stroke-width: 7; }
@@ -1028,13 +1016,13 @@ body[data-tab="team"].profile-open.notes-grid main.container { max-width: 1008px
 
 /* Grid view: equal columns filled by JS (shortest column first) */
 body.notes-grid[data-tab="my"] main.container { max-width: 1008px; }
-/* The gap between columns holds the drag handle (the same as in the list, left of the card) */
-.note-list.grid { flex-direction: row; align-items: flex-start; gap: 2.4rem; }
+.note-list.grid { flex-direction: row; align-items: flex-start; gap: 0.75rem; }
 .grid-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 .note-list.grid .note { padding: 0.85rem 0.9rem; }
 /* The title starts at the top, level with the buttons, and wraps before them */
 .note-list.grid .note-tools { margin: -0.4rem -0.55rem 0 0; }
-.note-list.grid .note-title { hyphens: auto; } /* a narrow column: long words break with a hyphen where the browser can */
+/* The middle of the title's first line is level with the middle of the buttons (2rem high, raised by 0.4rem) */
+.note-list.grid .note-title { hyphens: auto; margin-top: calc(-0.4rem + (2rem - 1.5em) / 2); line-height: 1.5; }
 .note-list.grid .note-body.collapsed { max-height: 14em; }
 
 /* Own colours: note background laid over the card, swatches, the colour wheel */
@@ -1110,3 +1098,36 @@ body.notes-grid[data-tab="my"] main.container { max-width: 1008px; }
 /* Sort menu heading; phones show notes as a list only (no switch) */
 .sort-head { margin: 0.25rem 0.6rem 0.2rem; font-size: 0.78rem; }
 @media (max-width: 640px) { .view-switch { display: none; } }
+
+/* «Команда»: the team photo on a black stage from the top bar to the bottom of the window (both themes:
+   the photo has a black background). The photo takes 86.5% of the stage height, centred, standing on the bottom. */
+.team-stage[hidden] { display: none !important; }
+.team-stage {
+  --photo-h: min(calc((100vh - var(--topbar-h)) * 0.865), calc(100vw * 568 / 640));
+  position: fixed; z-index: 20; top: var(--topbar-h); left: 0; right: 0; bottom: 0;
+  display: flex; flex-direction: column; justify-content: flex-end;
+  background: #000; color: #e6e8ec; overflow: hidden;
+}
+html:has(body.team-photo-open) { overflow: hidden; }
+body.team-photo-open #site-footer, body.team-photo-open .margin-add { display: none; }
+.team-photo-wrap { display: flex; justify-content: center; }
+.team-photo {
+  display: block; height: var(--photo-h); width: calc(var(--photo-h) * 640 / 568);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+}
+.team-photo a { cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
+.team-photo a path { fill: transparent; pointer-events: all; }
+.team-status { position: absolute; top: 0.75rem; left: 1rem; margin: 0; }
+/* The card next to the pointer: the same card as the team list had */
+.team-person { position: fixed; z-index: 40; width: 340px; margin: 0; padding: 0.8rem 0.9rem; font-size: 0.9rem; pointer-events: none; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
+.team-person .member-meta { margin: 0; }
+.team-person-bio { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+/* Touch screens: the card stands under the photo, the page scrolls if needed */
+.team-stage.touch { justify-content: flex-start; overflow-y: auto; }
+.team-stage.touch .team-photo { height: auto; width: 100%; }
+.team-stage.touch .team-photo-wrap { flex-direction: column; align-items: center; }
+.team-stage.touch .team-person { position: static; pointer-events: auto; width: calc(100% - 1.5rem); max-width: 520px; min-height: 8.5rem; margin: 0.75rem; box-shadow: none; }
+.team-stage.touch .team-person .btn { margin-top: 0.6rem; }
+.team-stage.touch .team-person.hint { display: flex; align-items: center; justify-content: center; border: 1px dashed #2c323d; border-radius: 12px; }
+.team-person.hint p { margin: 0; color: #9aa2ae; }
