@@ -209,3 +209,45 @@ function tidySheets_() {
   headersMemo_ = {};
   rowsMemo_ = {};
 }
+
+var EMAIL_RE_ = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Everyone whose email is in the sheet Characters becomes a member: a new Users row with
+ * name = nick, role = member, active = TRUE. Rows already in Users (by email, active or not)
+ * are never changed, so active = FALSE set by hand keeps a person out. Runs on every opening of
+ * «Команда» and when someone not (yet) in Users signs in, so people added to Characters later are
+ * picked up too. Writes only when there is someone to add. Returns the number of rows added.
+ */
+function addCharacterPeopleToUsers_() {
+  if (!findSheet_(CHARACTER_SHEET_)) return 0;
+  var wanted = characterPeople_();
+  var missing = function () {
+    var known = {};
+    readRows_('Users').forEach(function (row) { known[normalizeEmail_(cellText_(row.email))] = true; });
+    return wanted.filter(function (p) { return !known[p.email]; });
+  };
+  if (!missing().length) return 0;
+  return withLock_(function () {
+    ensureColumns_('Users');
+    var add = missing(); // again under the lock: another request may have added them
+    var now = nowIso_();
+    add.forEach(function (p) {
+      appendRow_('Users', { email: p.email, name: p.nick, role: 'member', active: true, created_at: now });
+    });
+    return add.length;
+  });
+}
+
+/** People of the sheet Characters: [{ email, nick }], valid emails only, each email once. */
+function characterPeople_() {
+  var seen = {};
+  var people = [];
+  readColumns_(CHARACTER_SHEET_, ['nick', 'email']).forEach(function (row) {
+    var email = normalizeEmail_(cellText_(row.email));
+    if (!EMAIL_RE_.test(email) || email.length > 254 || seen[email]) return;
+    seen[email] = true;
+    people.push({ email: email, nick: cellText_(row.nick).trim().slice(0, 100) });
+  });
+  return people;
+}

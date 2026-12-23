@@ -19,6 +19,8 @@ function authenticate_(request) {
   var bySession = request.session !== undefined && request.session !== null && request.session !== '';
   var identity = bySession ? verifySession_(request.session) : verifyIdToken_(request.idToken);
   var user = findActiveUser_(identity.email);
+  // Someone just written into the sheet Characters: becomes a member now (Characters.gs).
+  if (!user && addCharacterPeopleToUsers_() > 0) user = findActiveUser_(identity.email);
   if (!user) {
     throw apiError_('FORBIDDEN', 'User is not allowed: ' + identity.email);
   }

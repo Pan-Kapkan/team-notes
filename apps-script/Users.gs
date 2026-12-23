@@ -172,6 +172,11 @@ function actionListTeam_(user) {
   } catch (err) {
     console.error('ensureCharacterSheet_: ' + (err && err.stack || err));
   }
+  try {
+    addCharacterPeopleToUsers_();
+  } catch (err) {
+    console.error('addCharacterPeopleToUsers_: ' + (err && err.stack || err));
+  }
   var counts = publicNoteCounts_();
   return activeUsers_().map(function (member) {
     member.public_notes = counts[member.email] || 0;
