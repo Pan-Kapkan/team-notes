@@ -25,8 +25,8 @@ const EMOJI = ['😀', '😂', '🙂', '😉', '😍', '🤔', '😎', '😅', '
 // Toolbar, left to right. Items with `menu` open a list; every older command is still here.
 //   kind: 'text' (a letter) or an icon name. `split` = a separate ▾ button next to the main one.
 const TOOLBAR = [
-  { id: 'h1', text: 'H', sub: '1', cls: 'tb-h', title: 'Заголовок (# пробіл)', block: 'h1' },
-  { id: 'h2', text: 'H', sub: '2', cls: 'tb-h', title: 'Підзаголовок (## пробіл)', block: 'h2' },
+  // One heading: the triangle shows that the text under a heading can be folded away.
+  { id: 'heading', text: 'H', pre: '▾', cls: 'tb-h', title: 'Заголовок, під яким можна сховати текст (# пробіл)', heading: true },
   { id: 'bold', text: 'B', cls: 'tb-bold', title: 'Жирний (Ctrl+B)', cmd: 'bold', split: 'inline' }, // shows the last inline style
   { id: 'list', ico: 'list', title: 'Маркований список (- пробіл)', block: 'ul', split: 'lists' },
   { id: 'color', text: 'A', cls: 'tb-color', title: 'Колір тексту', menu: 'color' },
@@ -37,6 +37,8 @@ const TOOLBAR = [
   { id: 'redo', ico: 'redo', title: 'Повторити (Ctrl+Y)', cmd: 'redo' },
   { id: 'more', ico: 'more', title: 'Ще', menu: 'more' },
 ];
+
+const HEADINGS = ['h1', 'h2', 'h3'];
 
 // The main part of the B ▾ button repeats the last style picked from its menu (kept in the browser).
 const INLINE_KEY = 'tn_inline_fmt';
@@ -91,7 +93,8 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
     const b = document.createElement('button');
     b.type = 'button';
     b.className = `tb-btn ${item.cls || ''}`;
-    if (item.text) b.textContent = item.text;
+    if (item.pre) b.append(Object.assign(document.createElement('span'), { className: 'tb-pre', textContent: item.pre }));
+    if (item.text) b.append(item.text);
     else b.append(icon(item.ico));
     if (item.sub) b.append(Object.assign(document.createElement('sub'), { textContent: item.sub }));
     b.title = item.title;
@@ -957,6 +960,11 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
       return;
     }
     ensureSelection();
+    if (item.heading) {
+      // Pressed again on a heading (# or an older ## / ###): plain text again.
+      const type = currentBlock()?.dataset.type;
+      return toggleBlockType(HEADINGS.includes(type) ? type : 'h1');
+    }
     if (item.block) return item.block === 'p' ? setBlocksPlain() : toggleBlockType(item.block);
     if (item.cmd === 'hr') return insertDivider();
     if (item.cmd === 'link') return editLink();
@@ -1090,8 +1098,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
       }
     }
     mark('bold', on);
-    mark('h1', type === 'h1');
-    mark('h2', type === 'h2');
+    mark('heading', HEADINGS.includes(type));
     mark('list', ['ul', 'ol', 'todo'].includes(type));
     mark('link', Boolean(startEl && startEl.closest('a')));
     buttons.get('undo').disabled = root.contentEditable !== 'true' || (historyIndex <= 0 && !snapshotTimer);

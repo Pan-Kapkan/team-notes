@@ -2,7 +2,7 @@
 import {
   signIn, closeSession, bootstrap, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote, setNoteDeadline, setNoteColor,
   saveFolder, deleteFolder, reorderFolders, setGeneralFolderName, listNoteVersions,
-  listTeam, getProfile, updateProfile, savePalettes, listScores, submitScore,
+  listTeam, prefetchTeam, getProfile, updateProfile, savePalettes, listScores, submitScore,
   ApiError,
 } from './api.js';
 import { renderRich, toggleTodo } from './rich.js';
@@ -14,8 +14,8 @@ import { initBucket, setBucketVisible } from './bucket.js';
 import {
   initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenEmail, getSession, signOut,
 } from './auth.js';
-import { loadCache, saveCacheSoon, clearCache, loadPeople, savePeople } from './cache.js';
-import { initTeamPhoto, showTeamPhoto, setTeamMembers, teamPhotoStatus } from './team-photo.js';
+import { loadCache, saveCacheSoon, clearCache, loadPeople, savePeople, saveMarks } from './cache.js';
+import { initTeamPhoto, showTeamPhoto, setTeamMembers, teamPhotoStatus, preloadTeamPhoto } from './team-photo.js';
 import { initOutbox, openOutbox, closeOutbox, clearOutbox, enqueue, hasPending } from './outbox.js';
 import { isApiConfigured } from './config.js';
 import { initScrollbar } from './scrollbar.js';
@@ -239,6 +239,7 @@ function showHome(home, fresh) {
   restoreDraft();
   keepCopy();
   if (!fresh) refreshHome();
+  prefetchPeopleSoon();
 }
 
 // ---------- Errors ----------
@@ -299,6 +300,7 @@ function handleSignOut() {
     !confirm('Останні зміни ще не збережено на сервері. Вийти й втратити їх?')) return;
   if (getSession()) closeSession().catch(() => {}); // this device forgets the session either way
   clearOutbox();
+  prefetchedFor = '';
   signOut();
   clearCache();
   sessionStorage.removeItem(DRAFT_KEY);
@@ -1087,6 +1089,51 @@ async function loadTeam() {
     if (handleSessionError(err)) return;
     setStatus(status, errorText(err), 'error');
   }
+}
+
+// ---------- «Команда» and profiles ahead of time ----------
+
+// Once the own notes are on the screen (and their refresh is done, so it is not slowed down),
+// the team photo, the team, the colleagues' avatars, profiles and margin marks load in the
+// background in one request, so «Команда» and every profile open at once. Each is refreshed
+// again when it is opened.
+let prefetchedFor = '';
+
+function prefetchPeopleSoon() {
+  const userId = state.user.id;
+  if (prefetchedFor === userId) return;
+  prefetchedFor = userId;
+  preloadTeamPhoto();
+  Promise.resolve(refreshing).finally(() => setTimeout(() => prefetchPeople(userId), 300));
+}
+
+async function prefetchPeople(userId) {
+  let data;
+  try {
+    data = await prefetchTeam();
+  } catch (err) {
+    handleSessionError(err);
+    if (prefetchedFor === userId) prefetchedFor = ''; // try again with the next start of the page
+    return;
+  }
+  if (!state.user || state.user.id !== userId) return;
+  const changed = JSON.stringify(data.team) !== JSON.stringify(state.team);
+  state.team = data.team;
+  savePeople(userId, 'team', data.team);
+  if (changed && state.tab === 'team' && !state.profileEmail) renderTeam();
+  data.team.forEach((m) => {
+    if (!/^https:/.test(m.avatar || '') || !isSafeAvatarUrl(m.avatar)) return;
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.src = m.avatar;
+  });
+  data.people.forEach(({ profile, marks }) => {
+    const id = profile.user.id;
+    if (state.profileEmail === id) return; // open now: it loads itself
+    state.profiles.set(id, profile);
+    savePeople(userId, `profile:${id}`, profile);
+    saveMarks(userId, id, marks);
+  });
 }
 
 // The own profile is built from the own notes, already on this device: only the public ones,

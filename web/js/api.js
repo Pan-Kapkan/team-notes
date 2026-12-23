@@ -192,6 +192,13 @@ export function listTeam() {
   return call('listTeam');
 }
 
+// Loaded in the background after the own notes: the team (as listTeam) and every colleague's
+// profile (as getProfile) with the marks on its margins (as listMarks), in one request.
+// { team: [...], people: [{ profile, marks }] }
+export function prefetchTeam() {
+  return call('prefetchTeam');
+}
+
 // A member's profile and their PUBLIC notes only, newest first.
 // { user: { email, name, role, joined_at, position, bio, avatar, public_notes, me }, notes: [{ id, title, body, created_at, updated_at }] }
 // key: a member's public id (from me/listTeam) or, for old links, their email.
