@@ -21,7 +21,17 @@
 }
 
 /* Light theme */
-html { scrollbar-gutter: stable; } /* the bucket and margins stay put whether or not the page scrolls */
+/* The page scrollbar takes no room: the native one is hidden and js/scrollbar.js draws a thin
+   thumb over the content, so the bars and backgrounds reach the window edge on every page. */
+html { scrollbar-width: none; }
+html::-webkit-scrollbar { display: none; }
+#page-thumb {
+  position: fixed; top: 0; right: 2px; width: 7px; z-index: 80; border-radius: 4px;
+  background: rgba(128, 128, 128, 0.55); opacity: 0; transition: opacity 0.25s, width 0.15s;
+  touch-action: none; cursor: default;
+}
+#page-thumb.show { opacity: 1; }
+#page-thumb:hover, #page-thumb.dragging { width: 10px; background: rgba(128, 128, 128, 0.75); }
 
 :root {
   --bg: #f5f6f8;
