@@ -22,6 +22,32 @@ let hooks = {
   errorText: (e) => String(e),
 };
 
+// Every 10 000 points the next drop is an ice cube (caught like a drop; on the floor it ends
+// the game too). The picture is drawn 32 × 32, its centre 5.5 px above the drop's point.
+const ICE_EVERY = 10000;
+const ICE_SIZE = 32;
+const iceImage = new Image();
+iceImage.src = new URL('../img/ice.svg', import.meta.url).href;
+
+// Records: the last ones seen are kept on this device and shown at once; the server is asked
+// again quietly when it does not answer. A score not saved yet is kept and sent again.
+const BOARD_KEY = 'tn_board';
+const PENDING_KEY = 'tn_score_pending';
+const RETRY_MS = [2000, 5000, 10000, 20000];
+
+function readJson(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch (err) { return null; }
+}
+
+function writeJson(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(value));
+  } catch (err) { /* storage blocked: nothing kept */ }
+}
+
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
 let ambient = null; // the water and bucket at the right
 let game = null;
 
@@ -111,8 +137,8 @@ export function setBucketVisible(visible) {
 function layoutAmbient() {
   const a = ambient;
   const column = document.querySelector('main.container');
-  const left = column ? column.getBoundingClientRect().right : window.innerWidth;
-  const width = window.innerWidth - left;
+  const left = column ? column.getBoundingClientRect().right : document.documentElement.clientWidth;
+  const width = document.documentElement.clientWidth - left;
   const show = a.visible && Boolean(column) && width >= MIN_SIDE;
   a.layer.hidden = !show;
   cancelAnimationFrame(a.raf);
@@ -379,8 +405,6 @@ function openGame() {
   const boardTitle = el('h3', 'bg-board-title', 'Рекорди');
   const board = el('ol', 'bg-board');
   const boardNote = el('p', 'bg-board-note muted', '');
-  // Grey lines while the records load (they appear only after 0.3 s)
-  for (let i = 0; i < 3; i += 1) board.append(el('li', 'skel-line'));
   panel.append(scoreBox, boardTitle, board, boardNote);
 
   overlay.append(field, panel);
@@ -456,7 +480,7 @@ function showMessage(kind, extra = {}) {
   box.replaceChildren();
   box.hidden = false;
   if (kind === 'start') {
-    box.append(el('h2', '', 'Задача від Сантьяго'),
+    box.append(el('h2', '', 'Задача від Сантьяго:'),
       el('p', '', 'Стеля почала трошки підтікати, тому треба підсапортити і не дати воді захопити FRACTAL HUB.'),
       el('p', 'muted', 'Одна крапля на підлозі — і ніхто до нас не прийде'),
       el('p', 'muted', '(кажуть, що коли рахунок досягне 10 000 очок, може з’явитись перший лід)'));
@@ -480,7 +504,7 @@ function showMessage(kind, extra = {}) {
 function startGame() {
   if (!game) return;
   Object.assign(game, {
-    state: 'play', drops: [], splashes: [], score: 0, elapsed: 0, spawnIn: 600, interval: START_INTERVAL,
+    state: 'play', drops: [], splashes: [], score: 0, elapsed: 0, spawnIn: 600, interval: START_INTERVAL, nextIce: ICE_EVERY,
     lastCol: Math.floor(COLUMNS / 2),
     bucket: Math.floor(COLUMNS / 2), last: performance.now(),
   });
@@ -508,7 +532,9 @@ function tick(now) {
     const to = Math.min(COLUMNS - 1, game.lastCol + MAX_JUMP);
     const col = from + Math.floor(Math.random() * (to - from + 1));
     game.lastCol = col;
-    game.drops.push({ col, y: -20 });
+    const ice = game.score >= game.nextIce;
+    if (ice) game.nextIce += ICE_EVERY;
+    game.drops.push({ col, y: -20, ice });
     game.interval = MIN_INTERVAL + (START_INTERVAL - MIN_INTERVAL) * Math.exp(-game.elapsed / INTERVAL_TAU);
     game.spawnIn = game.interval;
   }
@@ -544,13 +570,39 @@ async function gameOver() {
   const score = Math.floor(g.score);
   g.scoreValue.textContent = String(score);
   showMessage('over', { score, record: score > g.best && score > 0 });
-  try {
-    const board = await hooks.submitScore(GAME, score);
-    if (game === g) renderBoard(board);
-  } catch (err) {
-    if (hooks.onSessionError(err)) return;
-    if (game === g) g.boardNote.textContent = `Рекорд не збережено: ${hooks.errorText(err)}`;
+  if (score > 0 && score >= (readJson(PENDING_KEY)?.score || 0)) writeJson(PENDING_KEY, { score, viewer: viewer() });
+  sendPendingScore(g);
+  if (g.boardError) showBoardError(g);
+}
+
+function viewer() {
+  return hooks.viewerId ? hooks.viewerId() : '';
+}
+
+// Sends a score kept on this device (the last game's, or one from before that did not reach the
+// server), with quiet retries. Only the best score is kept by the server anyway.
+async function sendPendingScore(g) {
+  for (let i = 0; ; i += 1) {
+    const pending = readJson(PENDING_KEY);
+    if (!pending || !pending.score || pending.viewer !== viewer()) return;
+    try {
+      const board = await hooks.submitScore(GAME, pending.score);
+      if (readJson(PENDING_KEY)?.score === pending.score) writeJson(PENDING_KEY, null);
+      if (game === g) renderBoard(board);
+      return;
+    } catch (err) {
+      if (hooks.onSessionError(err)) return;
+      if (i >= RETRY_MS.length) {
+        if (game === g && g.state !== 'play') g.boardNote.textContent = 'Рекорд збережеться, коли буде зв’язок.';
+        return;
+      }
+      await sleep(RETRY_MS[i]);
+    }
   }
+}
+
+function showBoardError(g) {
+  if (game === g && g.state !== 'play' && !g.board.children.length) g.boardNote.textContent = g.boardError;
 }
 
 function bucketSize() {
@@ -596,7 +648,11 @@ function draw() {
   ctx.fillRect(0, h - 4, w, 4);
   // Drops (tear shapes).
   ctx.fillStyle = water;
-  for (const d of game.drops) drawDrop(ctx, colX(d.col), d.y, dropSize());
+  for (const d of game.drops) {
+    if (d.ice && iceImage.complete && iceImage.naturalWidth) {
+      ctx.drawImage(iceImage, colX(d.col) - ICE_SIZE / 2, d.y - 5.5 - ICE_SIZE / 2, ICE_SIZE, ICE_SIZE);
+    } else drawDrop(ctx, colX(d.col), d.y, dropSize());
+  }
   // A drop on the floor: a ring that spreads out.
   for (const s of game.splashes) {
     if (s.inBucket) continue;
@@ -721,17 +777,41 @@ function gamePointer(event) {
 
 async function loadBoard() {
   const g = game;
-  try {
-    const board = await hooks.listScores(GAME);
-    if (game === g) renderBoard(board);
-  } catch (err) {
-    if (hooks.onSessionError(err)) return;
-    if (game === g) g.boardNote.textContent = hooks.errorText(err);
+  const kept = readJson(BOARD_KEY);
+  if (kept && kept.viewer === viewer() && kept.board) renderBoard(kept.board, false);
+  else {
+    const line = el('div', 'line-loader');
+    line.append(el('i'));
+    g.boardNote.replaceChildren(line);
+  }
+  if (readJson(PENDING_KEY)) sendPendingScore(g);
+  for (let i = 0; ; i += 1) {
+    try {
+      const board = await hooks.listScores(GAME);
+      if (game === g) renderBoard(board);
+      return;
+    } catch (err) {
+      if (hooks.onSessionError(err)) return;
+      if (game !== g) return;
+      if (i >= RETRY_MS.length) {
+        // Not shown while playing: the game goes on without the records.
+        g.boardError = 'Рекорди зараз недоступні.';
+        if (!kept) g.boardNote.textContent = '';
+        showBoardError(g);
+        return;
+      }
+      await sleep(RETRY_MS[i]);
+      if (game !== g) return;
+    }
   }
 }
 
-function renderBoard(board) {
-  game.best = board.best || 0;
+function renderBoard(board, fresh = true) {
+  if (fresh) {
+    writeJson(BOARD_KEY, { viewer: viewer(), board: { top: board.top || [], best: board.best || 0 } });
+    game.boardError = '';
+  }
+  game.best = Math.max(board.best || 0, fresh ? 0 : game.best || 0);
   game.board.replaceChildren(...(board.top || []).map((row) => {
     const item = el('li', row.me ? 'me' : '');
     item.append(el('span', 'bg-name', row.name), el('span', 'bg-points', String(row.score)));

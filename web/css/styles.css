@@ -21,6 +21,8 @@
 }
 
 /* Light theme */
+html { scrollbar-gutter: stable; } /* the bucket and margins stay put whether or not the page scrolls */
+
 :root {
   --bg: #f5f6f8;
   --card: #ffffff;
@@ -1026,22 +1028,13 @@ body[data-tab="team"].profile-open.notes-grid main.container { max-width: 1008px
 
 /* Grid view: equal columns filled by JS (shortest column first) */
 body.notes-grid[data-tab="my"] main.container { max-width: 1008px; }
-.note-list.grid { flex-direction: row; align-items: flex-start; gap: 0.75rem; }
+/* The gap between columns holds the drag handle (the same as in the list, left of the card) */
+.note-list.grid { flex-direction: row; align-items: flex-start; gap: 2.4rem; }
 .grid-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
-.note-list.grid .note-row { margin-left: 0; }
-.note-list.grid .drag-handle {
-  /* Flush in the card's top left corner, rounded like the corner, left of the title */
-  position: absolute; z-index: 1; left: 0; top: 0; margin: 0; height: 2.3rem; width: 1.15rem; opacity: 0;
-  border-radius: var(--radius) 0 6px 0;
-}
-.note-list.grid .drag-handle .ico { width: 0.95rem; height: 0.95rem; }
-.note-list.grid .note-row:hover .drag-handle, .note-list.grid .drag-handle:focus-visible { opacity: 0.8; }
-.note-list.grid .note { padding: 0.85rem 0.9rem 0.85rem 1.4rem; }
-/* Buttons on their own top row, on the right; the title starts on the next line, full width */
-.note-list.grid .note-head { flex-direction: column; align-items: stretch; gap: 0; }
-/* The buttons row sits up in the corner, the title follows it closely */
-.note-list.grid .note-tools { order: 0; align-self: flex-end; margin: -0.68rem -0.72rem -0.15rem 0; }
-.note-list.grid .note-head .note-title { order: 1; }
+.note-list.grid .note { padding: 0.85rem 0.9rem; }
+/* The title starts at the top, level with the buttons, and wraps before them */
+.note-list.grid .note-tools { margin: -0.4rem -0.55rem 0 0; }
+.note-list.grid .note-title { hyphens: auto; } /* a narrow column: long words break with a hyphen where the browser can */
 .note-list.grid .note-body.collapsed { max-height: 14em; }
 
 /* Own colours: note background laid over the card, swatches, the colour wheel */
@@ -1098,34 +1091,22 @@ body.notes-grid[data-tab="my"] main.container { max-width: 1008px; }
 .note-list, #team-list, #profile-card, .welcome, #note-editor { zoom: var(--fs-text); --page-zoom: var(--fs-text); }
 .note-list #note-editor { zoom: 1; } /* already inside a scaled list */
 
-/* Loading: grey placeholders in the shape of the content, shown only after 0.3 s */
+/* Loading: a thin line runs under the top bar, shown only after 0.3 s of waiting */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.skeleton-list { display: flex; flex-direction: column; gap: 0.75rem; opacity: 0; animation: skel-in 0.25s ease 0.3s forwards; }
-.skeleton-member { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
-.skel-card {
-  position: relative; overflow: hidden; padding: 1.1rem 1.2rem;
-  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+.top-line, .line-loader { position: absolute; left: 0; right: 0; height: 2px; overflow: hidden; pointer-events: none; opacity: 0; animation: line-in 0.25s ease 0.3s forwards; }
+.top-line { bottom: -1px; z-index: 3; }
+.top-line[hidden] { display: none; }
+.line-loader { position: relative; margin: 0.5rem 0; }
+.top-line i, .line-loader i {
+  position: absolute; top: 0; height: 100%; width: 35%;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent); animation: line-run 1.2s ease-in-out infinite;
 }
-.skel-card i, .skel-card b, .skel-line {
-  display: block; height: 0.75rem; border-radius: 6px; background: var(--hover); margin: 0.55rem 0;
-}
-.skel-card i:first-child { width: 38%; height: 0.95rem; margin-top: 0; }
-.skel-card i:last-child { margin-bottom: 0; }
-.skel-member { display: flex; align-items: center; gap: 0.85rem; padding: 0.9rem 1rem; }
-.skel-member b { width: 2.6rem; height: 2.6rem; border-radius: 50%; margin: 0; flex: none; }
-.skel-member i { flex: 0 0 45%; height: 0.95rem; margin: 0; }
-.team-list > .skeleton-box { grid-column: 1 / -1; }
-.skel-line { width: 100%; list-style: none; }
-.skel-line:nth-child(2n) { width: 70%; }
-li.skel-line { opacity: 0; animation: skel-in 0.25s ease 0.3s forwards; }
-.skel-card::after {
-  content: ""; position: absolute; inset: 0; transform: translateX(-100%);
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--text) 6%, transparent), transparent);
-  animation: skel-shine 1.4s infinite;
-}
-@keyframes skel-in { to { opacity: 1; } }
-@keyframes skel-shine { to { transform: translateX(100%); } }
-@media (prefers-reduced-motion: reduce) { .skel-card::after { animation: none; } }
-#screen-loading { max-width: 732px; margin: 1rem auto 0; width: 100%; }
+@keyframes line-in { to { opacity: 1; } }
+@keyframes line-run { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .top-line i, .line-loader i { animation-duration: 3s; } }
 /* «Команда»: heading above the member cards */
 .team-heading { margin: 0.4rem 0 0.9rem; font-size: 1.05rem; font-weight: 600; zoom: var(--fs-text); }
+
+/* Sort menu heading; phones show notes as a list only (no switch) */
+.sort-head { margin: 0.25rem 0.6rem 0.2rem; font-size: 0.78rem; }
+@media (max-width: 640px) { .view-switch { display: none; } }
