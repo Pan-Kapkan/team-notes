@@ -464,8 +464,7 @@ function openGame() {
   const scoreBox = el('div', 'bg-score');
   const scoreLabel = el('span', 'bg-score-label', 'Рахунок');
   const scoreValue = el('span', 'bg-score-value', '0');
-  const levelValue = el('span', 'bg-level muted', '');
-  scoreBox.append(scoreLabel, scoreValue, levelValue);
+  scoreBox.append(scoreLabel, scoreValue);
   const boardTitle = el('h3', 'bg-board-title', 'Рекорди');
   const board = el('ol', 'bg-board');
   const boardNote = el('p', 'bg-board-note muted', '');
@@ -476,7 +475,7 @@ function openGame() {
   document.body.classList.add('game-open');
 
   game = {
-    overlay, field, canvas, message, panel, scoreValue, levelValue, board, boardNote,
+    overlay, field, canvas, message, panel, scoreValue, board, boardNote,
     state: 'idle', bucket: Math.floor(COLUMNS / 2), drops: [], splashes: [],
     score: 0, elapsed: 0, spawnIn: 0, interval: START_INTERVAL, raf: 0, last: 0, best: 0, focusBefore: document.activeElement,
   };
@@ -539,6 +538,24 @@ function layoutGame() {
   draw();
 }
 
+const HINT = 'Пробіл — почати, P — пауза, Esc — вийти';
+
+/** P during the game: the field stops and says so; P again goes on from the same moment. */
+function togglePause() {
+  if (game.state === 'play') {
+    game.state = 'pause';
+    cancelAnimationFrame(game.raf);
+    const box = game.message;
+    box.replaceChildren(el('h2', '', 'Пауза'), el('p', 'bg-hint muted', 'P — продовжити, Esc — вийти'));
+    box.hidden = false;
+  } else if (game.state === 'pause') {
+    game.message.hidden = true;
+    game.state = 'play';
+    game.last = performance.now();
+    game.raf = requestAnimationFrame(tick);
+  }
+}
+
 function showMessage(kind, extra = {}) {
   const box = game.message;
   box.replaceChildren();
@@ -563,7 +580,7 @@ function showMessage(kind, extra = {}) {
   close.addEventListener('click', closeGame);
   const actions = el('div', 'actions');
   actions.append(start, close);
-  box.append(actions, el('p', 'bg-hint muted', 'Пробіл — почати, Esc — вийти'));
+  box.append(actions, el('p', 'bg-hint muted', HINT));
   setTimeout(() => start.focus(), 0);
 }
 
@@ -624,7 +641,6 @@ function tick(now) {
   game.splashes.forEach((s) => { s.t += dt; });
   game.splashes = game.splashes.filter((s) => s.t < (s.inBucket ? PLOP_TIME : 0.5));
   game.scoreValue.textContent = String(Math.floor(game.score));
-  game.levelValue.textContent = `Рівень ${level()}`;
   draw();
   game.raf = requestAnimationFrame(tick);
 }
@@ -826,6 +842,12 @@ function move(delta) {
 function gameKey(event) {
   if (!game) return;
   if (event.key === 'Escape') { event.preventDefault(); closeGame(); return; }
+  // By the physical key, so P works in the Ukrainian layout too (there it types «з»).
+  if (event.code === 'KeyP' && (game.state === 'play' || game.state === 'pause')) {
+    event.preventDefault();
+    togglePause();
+    return;
+  }
   if (game.state === 'play') {
     if (event.key === 'ArrowLeft' || event.key === 'a' || event.key === 'ф') { event.preventDefault(); move(-1); }
     if (event.key === 'ArrowRight' || event.key === 'd' || event.key === 'в') { event.preventDefault(); move(1); }

@@ -146,7 +146,7 @@ function activeUsers_() {
         position: cellText_(row.position).trim(),
         bio: cellText_(row.bio).trim(),
         avatar: cellText_(row.avatar).trim(),
-        character: characterKey_(row)
+        character: characterByEmail_()[email] || ''
       };
     })
     .sort(function (a, b) { return a.name.localeCompare(b.name, 'uk'); });
@@ -169,7 +169,7 @@ function actionListTeam_(user) {
   // written to a separate diagnostics file (column names only, no people's data).
   var error = '';
   try {
-    ensureCharacterColumn_();
+    ensureCharacterSheet_();
   } catch (err) {
     error = String(err && err.stack || err);
   }

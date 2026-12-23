@@ -1,14 +1,17 @@
 /**
  * Characters of the team photo on the «Команда» page: THE ONE LIST of them.
- * The dropdown of the Users column `character` is built from it, and listTeam turns a person's
- * cell into the key that the site's photo outlines use (web/js/team-outlines.js).
+ *
+ * Who is which character lives in the sheet Characters (photo | name | nick | email), which the
+ * owner fills in by hand: the site puts a person on the photo when their email is in the row of
+ * a character. The script creates that sheet once, with a portrait (an image inside the cell,
+ * no formula) and the English name of every character below; nick and email stay for the owner.
+ * After that it never changes the sheet, so the owner's own pictures, nicks and emails stay.
  *
  * To change the photo or its set of characters:
  *   1. replace web/img/team.jpg and the outlines in web/js/team-outlines.js (keys as below), and
- *      put a square portrait of each character into web/img/characters/<key>.jpg (160 × 160)
- *      and a copy named after its English name in lower case into web/img/characters/by-name/;
- *   2. edit this list (key, English name for the dropdown, other names still recognized);
- *   3. deploy. The dropdown updates itself on the next opening of «Команда».
+ *      put a square portrait of each character into web/img/characters/<key>.jpg (160 × 160);
+ *   2. edit this list (key, English name, other names still recognized) and the rows of the
+ *      sheet Characters (or raise CHARACTER_SETUP_ to have new characters added below).
  * A person whose character is not in the list (or not on the new photo) is simply not on the
  * photo; nothing breaks.
  */
@@ -27,21 +30,22 @@ var CHARACTERS_ = [
 ];
 var characterIndex_ = null;
 
-// The site serves the portraits shown next to the dropdown (column character_photo).
-var CHARACTER_PHOTOS_URL_ = 'https://pan-kapkan.github.io/team-notes/img/characters/by-name/';
-var CHARACTER_PHOTO_HEADER_ = 'character_photo';
+var CHARACTER_SHEET_ = 'Characters';
+// Raise to run the one-time setup again: missing characters are added, existing rows stay.
+var CHARACTER_SETUP_ = 'sheet1';
+var CHARACTER_PORTRAITS_URL_ = 'https://pan-kapkan.github.io/team-notes/img/characters/';
+var USERS_ROW_HEIGHT_ = 21; // the Sheets default
 
 function characterWord_(text) {
   return String(text || '').toLowerCase().replace(/[^0-9a-zа-яіїєґё]/g, '');
 }
 
 /**
- * The photo key ('bird', 'kermit'…) of a Users row, or ''. The cell may hold the English name
- * from the dropdown, an older Ukrainian name, or «Українська (English)», in any case and spacing.
+ * The photo key ('bird', 'kermit'…) of a character name, or ''. The English name, an older
+ * Ukrainian name or «Українська (English)», in any case and spacing.
  */
-function characterKey_(row) {
-  var header = Object.keys(row).filter(function (k) { return String(k).trim().toLowerCase() === 'character'; })[0];
-  var text = header ? cellText_(row[header]).trim() : '';
+function characterKeyOf_(value) {
+  var text = cellText_(value).trim();
   if (!text) return '';
   if (!characterIndex_) {
     characterIndex_ = {};
@@ -58,100 +62,167 @@ function characterKey_(row) {
   return '';
 }
 
-/**
- * Makes sure Users has the `character` column with a dropdown of the English names (down the
- * whole sheet, so new rows have it too). Runs once per version of the list: the version is kept
- * in the script properties, so a changed list or a larger sheet sets the dropdown again.
- * Never changes what the cells hold.
- */
-function ensureCharacterColumn_() {
-  var names = CHARACTERS_.map(function (c) { return c.name; });
-  var props = PropertiesService.getScriptProperties();
-  var sheet = getSheet_('Users');
-  var stamp = function () { return names.join('|') + '#' + sheet.getMaxRows() + '#photo4'; };
-  var headers = getHeaders_('Users');
-  if (props.getProperty('CHARACTER_LIST') === stamp() && headers.indexOf('character') !== -1 &&
-      headers.indexOf(CHARACTER_PHOTO_HEADER_) !== -1) return;
-  withLock_(function () {
-    tidySheets_();
-    ensureColumns_('Users');
-    var col = getHeaders_('Users').indexOf('character') + 1;
-    var rows = sheet.getMaxRows() - 1;
-    if (col < 1 || rows < 1) return;
-    var rule = SpreadsheetApp.newDataValidation()
-      .requireValueInList(names, true)
-      .setAllowInvalid(true) // older names typed by hand stay and still work
-      .setHelpText('Персонаж людини на фото команди')
-      .build();
-    sheet.getRange(2, col, rows, 1).setDataValidation(rule);
-    ensureCharacterPhotos_(sheet, col, rows);
-  });
-  props.setProperty('CHARACTER_LIST', stamp());
+var characterByEmailMemo_ = null;
+
+/** email → photo key, from the sheet Characters (the first row of a character wins). */
+function characterByEmail_() {
+  if (characterByEmailMemo_) return characterByEmailMemo_;
+  var map = {};
+  var taken = {};
+  if (findSheet_(CHARACTER_SHEET_)) {
+    readColumns_(CHARACTER_SHEET_, ['name', 'email']).forEach(function (row) {
+      var key = characterKeyOf_(row.name);
+      var email = normalizeEmail_(cellText_(row.email));
+      if (!key || !email || taken[key] || map[email]) return;
+      taken[key] = true;
+      map[email] = key;
+    });
+  }
+  characterByEmailMemo_ = map;
+  return map;
 }
 
 /**
- * The column right of `character` shows the chosen character's portrait in every row, new rows
- * too. Its header is plain text; one formula in row 2 fills the column below. The formula has no
- * argument separators at all (they are «,» or «;» depending on the spreadsheet's language, which
- * broke the first two versions): the portrait file is named after the dropdown name in lower case,
- * web/img/characters/by-name/<name>.jpg, so the cell text itself makes the address.
- * Broken copies of the column from those versions (#ERROR! headers) are removed first.
+ * Once (per CHARACTER_SETUP_): creates the sheet Characters with a portrait and the name of every
+ * character, moves any character already picked in Users into it (as that person's email), and
+ * returns Users to how it was before: no `character` / `character_photo` columns (nor the broken
+ * #ERROR! copies of the latter), no dropdown, rows of the normal height. Nothing else in Users
+ * changes. If a portrait can't be put in, it throws after doing the rest, and the next opening of
+ * «Команда» tries the missing portraits again.
  */
-function ensureCharacterPhotos_(sheet, col, rows) {
+function ensureCharacterSheet_() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('CHARACTER_SETUP') === CHARACTER_SETUP_ && findSheet_(CHARACTER_SHEET_)) return;
+  var failed = [];
+  withLock_(function () {
+    var picked = usersCharacters_();
+    var sheet = ensureSheet_(CHARACTER_SHEET_);
+    var headers = getHeaders_(CHARACTER_SHEET_);
+    var nameCol = headers.indexOf('name') + 1;
+    var emailCol = headers.indexOf('email') + 1;
+    var photoCol = headers.indexOf('photo') + 1;
+    sheet.setColumnWidth(photoCol, 56);
+    var have = {};
+    var rows = sheet.getLastRow() - 1;
+    if (rows > 0) {
+      var names = sheet.getRange(2, nameCol, rows, 1).getValues();
+      var emails = sheet.getRange(2, emailCol, rows, 1).getValues();
+      names.forEach(function (r, i) {
+        var key = characterKeyOf_(r[0]);
+        if (!key) return;
+        have[key] = true;
+        // A pick from Users fills an empty email only; the owner's email always stays.
+        if (picked[key] && !cellText_(emails[i][0]).trim()) sheet.getRange(i + 2, emailCol).setValue(picked[key]);
+      });
+    }
+    CHARACTERS_.forEach(function (c) {
+      if (have[c.key]) return;
+      var row = sheet.getLastRow() + 1;
+      if (row > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), 1);
+      sheet.getRange(row, nameCol).setValue(c.name);
+      if (picked[c.key]) sheet.getRange(row, emailCol).setValue(picked[c.key]);
+      sheet.setRowHeight(row, 52);
+    });
+    // Portraits go into the empty photo cells of known characters (during the setup only).
+    rows = sheet.getLastRow() - 1;
+    var cells = sheet.getRange(2, 1, rows, Math.max(nameCol, photoCol)).getValues();
+    cells.forEach(function (r, i) {
+      var key = characterKeyOf_(r[nameCol - 1]);
+      if (!key || r[photoCol - 1] !== '') return;
+      var name = CHARACTERS_.filter(function (c) { return c.key === key; })[0].name;
+      try {
+        sheet.getRange(i + 2, photoCol).setValue(SpreadsheetApp.newCellImage()
+          .setSourceUrl(CHARACTER_PORTRAITS_URL_ + key + '.jpg').setAltTextTitle(name).build());
+      } catch (err) {
+        failed.push(key + ': ' + (err && err.message || err));
+      }
+    });
+    removeUsersCharacterColumns_();
+    tidySheets_();
+  });
+  characterByEmailMemo_ = null;
+  props.deleteProperty('CHARACTER_LIST'); // the stamp of the old Users dropdown
+  if (failed.length) throw new Error('Portraits not added: ' + failed.join('; '));
+  props.setProperty('CHARACTER_SETUP', CHARACTER_SETUP_);
+}
+
+/** Characters picked in the old Users column `character`, if it is still there: { key: email }. */
+function usersCharacters_() {
+  var sheet = getSheet_('Users');
+  var heads = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getDisplayValues()[0]
+    .map(function (h) { return String(h).trim().toLowerCase(); });
+  var charCol = heads.indexOf('character') + 1;
+  var emailCol = heads.indexOf('email') + 1;
+  var rows = sheet.getLastRow() - 1;
+  var picked = {};
+  if (!charCol || !emailCol || rows < 1) return picked;
+  var chars = sheet.getRange(2, charCol, rows, 1).getValues();
+  var emails = sheet.getRange(2, emailCol, rows, 1).getValues();
+  chars.forEach(function (r, i) {
+    var key = characterKeyOf_(r[0]);
+    var email = normalizeEmail_(cellText_(emails[i][0]));
+    if (key && email && !picked[key]) picked[key] = email;
+  });
+  return picked;
+}
+
+/** Users back to its earlier shape (see ensureCharacterSheet_). Call inside withLock_. */
+function removeUsersCharacterColumns_() {
+  var sheet = getSheet_('Users');
   var width = sheet.getLastColumn();
   var heads = sheet.getRange(1, 1, 1, width).getDisplayValues()[0];
   var formulas = sheet.getRange(1, 1, 1, width).getFormulas()[0];
-  for (var i = width; i > col; i--) {
-    var h = String(heads[i - 1]).trim();
-    if (h === CHARACTER_PHOTO_HEADER_ || h.charAt(0) === '#' || formulas[i - 1].indexOf('img/characters') !== -1) {
-      sheet.deleteColumn(i);
+  var charCol = 0;
+  heads.forEach(function (h, i) { if (String(h).trim().toLowerCase() === 'character') charCol = i + 1; });
+  for (var c = width; c >= 1; c--) {
+    var h = String(heads[c - 1]).trim();
+    if (c === charCol || h === 'character_photo' || formulas[c - 1].indexOf('img/characters') !== -1 ||
+      (charCol && c > charCol && h.charAt(0) === '#')) {
+      sheet.deleteColumn(c);
     }
   }
-  sheet.insertColumnAfter(col);
-  var photoCol = col + 1;
-  sheet.getRange(1, photoCol, sheet.getMaxRows(), 1).clearDataValidations().clearContent();
-  sheet.getRange(1, photoCol).setValue(CHARACTER_PHOTO_HEADER_).setFontWeight('bold');
-  if (sheet.getMaxRows() > 1) {
-    var letter = sheet.getRange(1, col).getA1Notation().replace(/\d+$/, '');
-    sheet.getRange(2, photoCol).setFormula(characterPhotoFormula_(letter));
-  }
-  sheet.setColumnWidth(photoCol, 56);
-  if (rows > 0) sheet.setRowHeights(2, rows, 52);
+  if (sheet.getMaxRows() > 1) sheet.setRowHeights(2, sheet.getMaxRows() - 1, USERS_ROW_HEIGHT_);
   headersMemo_ = {};
   rowsMemo_ = {};
 }
 
-/** Row 2 formula of character_photo for the `character` column letter (no separators inside). */
-function characterPhotoFormula_(letter) {
-  return '=ARRAYFORMULA(IFERROR(IMAGE("' + CHARACTER_PHOTOS_URL_ + '" & ENCODEURL(LOWER(TRIM(' +
-    letter + '2:' + letter + '))) & ".jpg")))';
-}
-
 /**
- * TEMPORARY, until the character_photo column is confirmed working: after each «Команда» opening
- * writes what the Users sheet shows to the spreadsheet «Team Notes — character diag» (created
- * once, owned by the script owner). Only the column names right of `character`, their formulas,
- * the photo cell of row 2 and the error go there, never people's data. Never throws.
+ * TEMPORARY, until the sheet Characters is confirmed in the live spreadsheet: after each opening
+ * of «Команда» writes to the spreadsheet «Team Notes — character diag» (created once, owned by
+ * the script owner) the error, the column names of Users, and for Characters its column names
+ * and per row the name, whether the photo cell holds an image and whether nick and email are
+ * filled (yes/no only: no emails, no other people's data). Never throws.
  */
 function writeCharacterDiag_(error) {
   try {
     var props = PropertiesService.getScriptProperties();
-    var out = [['time', new Date().toISOString()], ['error', error || '']];
+    var out = [['time', new Date().toISOString()], ['error', error || ''],
+      ['setup', props.getProperty('CHARACTER_SETUP') || '']];
     try {
-      out.push(['locale', getSpreadsheet_().getSpreadsheetLocale()]);
       headersMemo_ = {};
-      var sheet = getSheet_('Users');
-      var width = sheet.getLastColumn();
-      var heads = sheet.getRange(1, 1, 1, width).getDisplayValues()[0];
-      var col = heads.indexOf('character') + 1;
-      out.push(['columns', width + ' of ' + sheet.getMaxColumns() + ', character at ' + col]);
-      out.push(['stamp', props.getProperty('CHARACTER_LIST') || '']);
-      for (var c = Math.max(col, 1); c <= width; c++) {
-        var r1 = sheet.getRange(1, c), r2 = sheet.getRange(2, c);
-        out.push(['col ' + c + ' row1', heads[c - 1] + ' | ' + r1.getFormula()]);
-        if (c > col) {
-          out.push(['col ' + c + ' row2', r2.getDisplayValue() + ' | ' + r2.getFormula() +
-            ' | validation: ' + !!r2.getDataValidation()]);
+      var users = getSheet_('Users');
+      out.push(['Users columns', users.getRange(1, 1, 1, users.getLastColumn()).getDisplayValues()[0].join(' | ')]);
+      out.push(['Users size', users.getLastColumn() + ' of ' + users.getMaxColumns() + ' columns, row 2 height ' +
+        users.getRowHeight(2)]);
+      var sheet = findSheet_(CHARACTER_SHEET_);
+      if (!sheet) {
+        out.push(['Characters', 'missing']);
+      } else {
+        var width = sheet.getLastColumn();
+        var heads = sheet.getRange(1, 1, 1, width).getDisplayValues()[0];
+        out.push(['Characters columns', heads.join(' | ')]);
+        var rows = sheet.getLastRow() - 1;
+        if (rows > 0) {
+          var values = sheet.getRange(2, 1, rows, width).getValues();
+          values.forEach(function (r, i) {
+            var cell = {};
+            heads.forEach(function (h, c) { cell[h] = r[c]; });
+            var photo = cell.photo;
+            var isImage = !!(photo && photo.valueType === SpreadsheetApp.ValueType.IMAGE);
+            out.push(['Characters row ' + (i + 2), cellText_(cell.name) + ' | image: ' + isImage +
+              ' | nick: ' + (cellText_(cell.nick).trim() ? 'yes' : 'no') +
+              ' | email: ' + (cellText_(cell.email).trim() ? 'yes' : 'no') + ' | height ' + sheet.getRowHeight(i + 2)]);
+          });
         }
       }
     } catch (readErr) {
@@ -173,8 +244,8 @@ function writeCharacterDiag_(error) {
   }
 }
 
-// Empty rows kept under the data: in Users for people added by hand (the dropdown is already
-// there); elsewhere the site adds rows itself (appendRow_), one spare row is enough.
+// Empty rows kept under the data: in Users for people added by hand; elsewhere the site adds
+// rows itself (appendRow_), one spare row is enough.
 var SPARE_ROWS_ = { Users: 20 };
 
 /**

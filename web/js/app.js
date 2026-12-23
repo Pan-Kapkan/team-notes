@@ -18,6 +18,7 @@ import { loadCache, saveCacheSoon, clearCache, loadPeople, savePeople } from './
 import { initTeamPhoto, showTeamPhoto, setTeamMembers, teamPhotoStatus } from './team-photo.js';
 import { initOutbox, openOutbox, closeOutbox, clearOutbox, enqueue, hasPending } from './outbox.js';
 import { isApiConfigured } from './config.js';
+import { initScrollbar } from './scrollbar.js';
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ['loading', 'signin', 'forbidden', 'error', 'home'];
@@ -2500,6 +2501,7 @@ function bindEvents() {
   window.addEventListener('storage', (event) => {
     if (event.key === 'tn_session') location.reload();
   });
+  initScrollbar();
   initTeamPhoto(document.body, { avatar: (member) => avatar(member), hrefOf: (member) => routeHash('team', member.id || member.email) });
   initBucket({
     listScores, submitScore, onSessionError: handleSessionError, errorText,
