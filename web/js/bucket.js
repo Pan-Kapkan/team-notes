@@ -485,7 +485,9 @@ function showMessage(kind, extra = {}) {
       el('p', 'muted', 'Одна крапля на підлозі — і ніхто до нас не прийде'),
       el('p', 'muted', '(кажуть, що коли рахунок досягне 10 000 очок, може з’явитись перший лід)'));
   } else {
-    box.append(el('h2', '', 'Ми підвели Сантьяго('), el('p', 'bg-sub', 'Знову ніхто не прийде у FRACTAL HUB'),
+    box.append(el('h2', '', 'Ми підвели Сантьяго('), el('p', 'bg-sub', extra.ice
+      ? 'Завдяки твоїм старанням у FRACTAL HUB з’явився перший лід, але є нюанс...'
+      : 'Знову ніхто не прийде у FRACTAL HUB'),
       el('p', 'bg-final', `Рахунок: ${extra.score}`));
     if (extra.record) box.append(el('p', 'bg-record', 'Новий особистий рекорд!'));
   }
@@ -533,7 +535,7 @@ function tick(now) {
     const col = from + Math.floor(Math.random() * (to - from + 1));
     game.lastCol = col;
     const ice = game.score >= game.nextIce;
-    if (ice) game.nextIce += ICE_EVERY;
+    if (ice) { game.nextIce += ICE_EVERY; game.iceSeen = true; }
     game.drops.push({ col, y: -20, ice });
     game.interval = MIN_INTERVAL + (START_INTERVAL - MIN_INTERVAL) * Math.exp(-game.elapsed / INTERVAL_TAU);
     game.spawnIn = game.interval;
@@ -569,7 +571,7 @@ async function gameOver() {
   const g = game;
   const score = Math.floor(g.score);
   g.scoreValue.textContent = String(score);
-  showMessage('over', { score, record: score > g.best && score > 0 });
+  showMessage('over', { score, record: score > g.best && score > 0, ice: Boolean(g.iceSeen) });
   if (score > 0 && score >= (readJson(PENDING_KEY)?.score || 0)) writeJson(PENDING_KEY, { score, viewer: viewer() });
   sendPendingScore(g);
   if (g.boardError) showBoardError(g);

@@ -15,6 +15,7 @@ import {
   initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenEmail, getSession, signOut,
 } from './auth.js';
 import { loadCache, saveCacheSoon, clearCache, loadPeople, savePeople } from './cache.js';
+import { initTeamPhoto, showTeamPhoto, setTeamMembers, teamPhotoStatus } from './team-photo.js';
 import { initOutbox, openOutbox, closeOutbox, clearOutbox, enqueue, hasPending } from './outbox.js';
 import { isApiConfigured } from './config.js';
 
@@ -83,8 +84,11 @@ function showScreen(name) {
 }
 
 // The water and the bucket: on the main screen, but not on the team list (on profiles they are).
+// The team list is the team photo instead.
 function updateBucket() {
-  setBucketVisible(state.screen === 'home' && !(state.tab === 'team' && !state.profileEmail));
+  const teamList = state.screen === 'home' && state.tab === 'team' && !state.profileEmail;
+  setBucketVisible(state.screen === 'home' && !teamList);
+  showTeamPhoto(teamList);
 }
 
 // A thin line running under the top bar while the page waits for the server
@@ -601,7 +605,7 @@ function iconButton(className, iconName, label) {
   return button;
 }
 
-// Own note: a row with the ⋮⋮ handle outside the card on the left, and the card itself.
+// Own note: a row holding the card. The card is dragged by its empty space (see grabNote).
 // Buttons in the corner, left to right: deadline, public/private, pin, menu.
 function renderMyNote(note) {
   const row = el('div', `note-row${note.pinned ? ' pinned' : ''}`);
@@ -632,7 +636,8 @@ function renderMyNote(note) {
     window.getSelection()?.removeAllRanges();
     openEditor((state.myNotes || []).find((n) => n.id === note.id) || note);
   });
-  row.append(dragHandle(note, row), card);
+  grabNote(note, card, row);
+  row.append(card);
   return row;
 }
 
@@ -1046,24 +1051,9 @@ function avatar(member, size = '') {
 }
 
 
-function renderMember(member) {
-  // Your own entry opens your profile as colleagues see it.
-  const card = el('a', `card member${member.me ? ' member-self' : ''}`);
-  card.href = routeHash('team', member.id || member.email);
-  const text = el('div', 'member-text');
-  const name = el('p', 'member-name', member.name);
-  text.append(name);
-  if (member.me) text.append(el('p', 'member-meta muted', 'Це ви'));
-  card.append(avatar(member), text);
-  return card;
-}
-
+// «Команда» is the team photo: each member with a character is clickable on it (team-photo.js).
 function renderTeam() {
-  const list = $('team-list');
-  list.replaceChildren(...(state.team || []).map(renderMember));
-  if (state.team && state.team.length === 0) {
-    list.append(el('p', 'empty muted', 'У команді поки нікого немає.'));
-  }
+  setTeamMembers(state.team || []);
 }
 
 function showTeamList() {
@@ -1075,7 +1065,7 @@ function showTeamList() {
 }
 
 async function loadTeam() {
-  const status = $('team-status');
+  const status = teamPhotoStatus();
   setStatus(status, '');
   if (!state.team) {
     state.team = loadPeople(state.user.id, 'team') || null;
@@ -1516,7 +1506,7 @@ function sortedForView(notes) {
 
 const GRID_MIN_COL = 210; // px
 const GRID_MAX_COLS = 4;
-const GRID_GAP = 38; // px: the gap between columns holds the drag handle (CSS 2.4rem)
+const GRID_GAP = 12; // px: the gap between columns (CSS 0.75rem)
 
 // Phones show notes as a list only; the choice made on a computer stays as it is.
 const phoneQuery = window.matchMedia('(max-width: 640px)');
@@ -1958,21 +1948,74 @@ function togglePin(id) {
 
 // ---------- Reordering ----------
 
-// Drag a note by its handle (mouse or finger), or focus the handle and use ↑ / ↓.
+// A note is dragged by its empty space: not by its text, buttons, links or checkboxes.
+// Mouse: hovering such a spot shows a hand, pressing and moving drags. Touch: a long press
+// (0.4 s) on such a spot starts the drag. Keyboard: focus the note, Alt + ↑ / ↓.
 // Notes move only within their group: pinned among pinned, the rest among the rest.
-function dragHandle(note, card) {
-  const handle = el('button', 'drag-handle');
-  handle.type = 'button';
-  handle.append(icon('grip'));
-  handle.title = 'Перетягніть, щоб змінити порядок (або ↑ / ↓)';
-  handle.setAttribute('aria-label', 'Змінити порядок: перетягніть або натисніть стрілку вгору чи вниз');
-  handle.addEventListener('pointerdown', (event) => startDrag(event, card, handle));
-  handle.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+const LONG_PRESS_MS = 400;
+
+function grabNote(note, card, row) {
+  card.tabIndex = 0;
+  card.setAttribute('aria-roledescription', 'нотатка, яку можна перетягнути');
+  card.addEventListener('pointermove', (event) => {
+    if (event.pointerType === 'touch' || event.buttons) return;
+    card.classList.toggle('grab-spot', isEmptySpot(event));
+  });
+  card.addEventListener('pointerleave', () => card.classList.remove('grab-spot'));
+  card.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || state.busy || !isEmptySpot(event)) return;
+    if (event.pointerType !== 'touch') { startDrag(event, row); return; }
+    // Touch: wait for a long press; moving the finger first means scrolling.
+    const timer = setTimeout(() => { stop(); navigator.vibrate?.(15); startDrag(event, row); }, LONG_PRESS_MS);
+    const onMove = (e) => {
+      if (e.pointerId === event.pointerId && Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) > 8) stop();
+    };
+    const stop = () => {
+      clearTimeout(timer);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  });
+  card.addEventListener('keydown', (event) => {
+    if (event.target !== card || !event.altKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) return;
     event.preventDefault();
     shiftNote(note.id, event.key === 'ArrowUp' ? -1 : 1);
   });
-  return handle;
+}
+
+// Is the pointer over the note's empty space (padding, gaps, the blank end of a line)?
+function isEmptySpot(event) {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target || target.closest('button, a, input, textarea, select, label, img, summary, .note-tools, [contenteditable="true"]')) return false;
+  return !overText(event.clientX, event.clientY);
+}
+
+// Whether a character of text is right under the point.
+function overText(x, y) {
+  let node = null;
+  let offset = 0;
+  if (document.caretPositionFromPoint) {
+    const pos = document.caretPositionFromPoint(x, y);
+    if (pos) { node = pos.offsetNode; offset = pos.offset; }
+  } else if (document.caretRangeFromPoint) {
+    const range = document.caretRangeFromPoint(x, y);
+    if (range) { node = range.startContainer; offset = range.startOffset; }
+  }
+  if (!node || node.nodeType !== Node.TEXT_NODE) return false;
+  const range = document.createRange();
+  for (const i of [offset - 1, offset]) {
+    if (i < 0 || i >= node.length || !node.data[i].trim()) continue;
+    range.setStart(node, i);
+    range.setEnd(node, i + 1);
+    for (const box of range.getClientRects()) {
+      if (x >= box.left - 2 && x <= box.right + 2 && y >= box.top - 2 && y <= box.bottom + 2) return true;
+    }
+  }
+  return false;
 }
 
 function shiftNote(id, delta) {
@@ -1986,7 +2029,7 @@ function shiftNote(id, delta) {
   [visible[from], visible[to]] = [visible[to], visible[from]];
   applyVisibleOrder(visible);
   renderMyNotes();
-  $('my-list').querySelector(`.note-row[data-id="${CSS.escape(id)}"] .drag-handle`)?.focus();
+  $('my-list').querySelector(`.note-row[data-id="${CSS.escape(id)}"] .note`)?.focus();
   scheduleOrderSave();
 }
 
@@ -2012,9 +2055,9 @@ function saveOrder() {
   if (ids.length) change('reorderNotes', { ids });
 }
 
-function startDrag(event, row, handle) {
-  if (event.button !== 0 || state.busy) return;
-  event.preventDefault();
+function startDrag(event, row) {
+  if (state.busy) return;
+  if (event.cancelable) event.preventDefault();
   const list = $('my-list');
   const pinned = row.classList.contains('pinned');
   const grid = isGrid();
@@ -2026,9 +2069,8 @@ function startDrag(event, row, handle) {
   let dropBefore = undefined; // the row the note will go in front of (null = end of its group)
   let scrollTimer = null;
 
-  // Only a copy of the ⋮⋮ handle follows the pointer; the note itself stays where it is.
-  const ghost = el('div', 'drag-ghost');
-  ghost.append(icon('grip'));
+  // Only a small label with the note's title follows the pointer; the note itself stays where it is.
+  const ghost = el('div', 'drag-ghost', row.querySelector('.note-title')?.textContent || '');
   ghost.style.left = `${lastX}px`;
   ghost.style.top = `${lastY}px`;
   const line = el('div', 'drop-line');
@@ -2036,6 +2078,10 @@ function startDrag(event, row, handle) {
   row.classList.add('dragging');
   document.body.classList.add('is-dragging');
   document.body.append(ghost, line);
+  // A finger must not scroll the page or open a menu while it drags.
+  const block = (e) => { if (e.cancelable) e.preventDefault(); };
+  window.addEventListener('touchmove', block, { passive: false });
+  window.addEventListener('contextmenu', block);
 
   // Rows of the same group (pinned / not pinned) that the note can move between, in order.
   const peers = () => visibleNotes().filter((n) => Boolean(n.pinned) === pinned)
@@ -2142,6 +2188,8 @@ function startDrag(event, row, handle) {
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onEnd);
     window.removeEventListener('pointercancel', onEnd);
+    window.removeEventListener('touchmove', block);
+    window.removeEventListener('contextmenu', block);
     ghost.remove();
     line.remove();
     row.classList.remove('dragging');
@@ -2457,6 +2505,7 @@ function bindEvents() {
   window.addEventListener('storage', (event) => {
     if (event.key === 'tn_session') location.reload();
   });
+  initTeamPhoto(document.body, { avatar: (member) => avatar(member), hrefOf: (member) => routeHash('team', member.id || member.email) });
   initBucket({
     listScores, submitScore, onSessionError: handleSessionError, errorText,
     viewerId: () => (state.user ? state.user.id : ''),

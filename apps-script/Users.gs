@@ -145,10 +145,57 @@ function activeUsers_() {
         joined_at: cellText_(row.created_at),
         position: cellText_(row.position).trim(),
         bio: cellText_(row.bio).trim(),
-        avatar: cellText_(row.avatar).trim()
+        avatar: cellText_(row.avatar).trim(),
+        character: characterKey_(row)
       };
     })
     .sort(function (a, b) { return a.name.localeCompare(b.name, 'uk'); });
+}
+
+/**
+ * Characters of the team photo on the «Команда» page. The owner fills the optional Users column
+ * `character` by hand with a name from the reference table, e.g. «Великий Птах (Big Bird)»;
+ * the full name, its Ukrainian or English part, or a short form all work (any case and spacing).
+ * An unknown or empty name means no character: that person is not on the photo.
+ */
+var CHARACTERS_ = {
+  bird: ['Великий Птах (Big Bird)', 'Великий Птах', 'Птах', 'Big Bird', 'Bird'],
+  animal: ['Енімал (Animal)', 'Енімал', 'Animal'],
+  piggy: ['Міс Піггі (Miss Piggy)', 'Міс Піггі', 'Піггі', 'Miss Piggy', 'Piggy'],
+  grover: ['Гровер (Grover)', 'Гровер', 'Grover'],
+  pepe: ['Пепе (Pepe the King Prawn)', 'Пепе', 'Pepe the King Prawn', 'Pepe'],
+  oscar: ['Оскар (Oscar the Grouch)', 'Оскар', 'Oscar the Grouch', 'Oscar'],
+  elmo: ['Елмо (Elmo)', 'Елмо', 'Elmo'],
+  zoe: ['Зої (Zoe)', 'Зої', 'Zoe'],
+  kermit: ['Жабеня Керміт (Kermit the Frog)', 'Жабеня Керміт', 'Керміт', 'Kermit the Frog', 'Kermit'],
+  mouse: ['Таттер (Tutter)', 'Таттер', 'Tutter', 'Mouse'],
+  rizzo: ['Ріццо (Rizzo the Rat)', 'Ріццо', 'Rizzo the Rat', 'Rizzo']
+};
+var characterIndex_ = null;
+
+function characterWord_(text) {
+  return String(text || '').toLowerCase().replace(/[^0-9a-zа-яіїєґё]/g, '');
+}
+
+/** The photo key ('bird', 'kermit'…) of a Users row, or '' (the column may be missing). */
+function characterKey_(row) {
+  var header = Object.keys(row).filter(function (k) { return String(k).trim().toLowerCase() === 'character'; })[0];
+  var text = header ? cellText_(row[header]).trim() : '';
+  if (!text) return '';
+  if (!characterIndex_) {
+    characterIndex_ = {};
+    Object.keys(CHARACTERS_).forEach(function (key) {
+      characterIndex_[key] = key;
+      CHARACTERS_[key].forEach(function (name) { characterIndex_[characterWord_(name)] = key; });
+    });
+  }
+  // The whole text, or its part before the brackets, or the part inside them.
+  var parts = [text].concat(text.split(/[()]/));
+  for (var i = 0; i < parts.length; i++) {
+    var key = characterIndex_[characterWord_(parts[i])];
+    if (key) return key;
+  }
+  return '';
 }
 
 /** Number of public, non-deleted notes per author email. */
