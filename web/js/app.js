@@ -14,7 +14,7 @@ import { initBucket, setBucketVisible } from './bucket.js';
 import {
   initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenEmail, getSession, signOut,
 } from './auth.js';
-import { loadCache, saveCacheSoon, clearCache } from './cache.js';
+import { loadCache, saveCacheSoon, clearCache, loadPeople, savePeople } from './cache.js';
 import { initOutbox, openOutbox, closeOutbox, clearOutbox, enqueue, hasPending } from './outbox.js';
 import { isApiConfigured } from './config.js';
 
@@ -77,8 +77,41 @@ function showScreen(name) {
   $('main-tabs').hidden = name !== 'home';
   $('site-footer').hidden = name === 'home'; // the privacy link only before signing in
   if (name !== 'home') hideMargins();
-  setBucketVisible(name === 'home');
+  state.screen = name;
+  updateBucket();
   requestAnimationFrame(updateStickyHeights);
+}
+
+// The water and the bucket: on the main screen, but not on the team list (on profiles they are).
+function updateBucket() {
+  setBucketVisible(state.screen === 'home' && !(state.tab === 'team' && !state.profileEmail));
+}
+
+// A thin line running under the top bar while the page waits for the server
+// (CSS shows it only after 0.3 s, so a quick answer shows nothing).
+let loadingCount = 0;
+
+// The same running line inside a box (a dialog, a panel).
+function lineLoader() {
+  const line = el('div', 'line-loader');
+  line.setAttribute('role', 'status');
+  line.append(el('span', 'sr-only', 'Завантаження'), el('i'));
+  return line;
+}
+
+function startLoading() {
+  loadingCount += 1;
+  $('top-line').hidden = false;
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    loadingCount -= 1;
+    if (loadingCount <= 0) {
+      loadingCount = 0;
+      $('top-line').hidden = true;
+    }
+  };
 }
 
 // ---------- Theme ----------
@@ -186,7 +219,8 @@ function showHome(home, fresh) {
   state.user = user;
   state.myNotes = notes;
   state.folders = folders;
-  state.team = null;
+  // Colleagues seen before on this device: shown at once, refreshed when opened.
+  state.team = loadPeople(user.id, 'team') || null;
   state.profiles.clear();
   checkOpenFolder();
   refreshedAt = fresh ? Date.now() : 0;
@@ -203,24 +237,6 @@ function showHome(home, fresh) {
 }
 
 // ---------- Errors ----------
-
-// Grey placeholders in the shape of what is loading (note cards, team members, lines).
-// They fade in only after 0.3 s (CSS), so a quick load shows nothing at all.
-function skeleton(kind, count) {
-  const wrap = el('div', `skeleton-list skeleton-${kind}`);
-  wrap.setAttribute('aria-hidden', 'true');
-  const lines = [3, 2, 3, 2];
-  for (let i = 0; i < count; i += 1) {
-    const item = el('div', kind === 'member' ? 'skel-card skel-member' : kind === 'line' ? 'skel-line' : 'skel-card');
-    if (kind === 'member') item.append(el('b'), el('i'));
-    else if (kind === 'note') for (let j = 0; j < lines[i % lines.length]; j += 1) item.append(el('i'));
-    wrap.append(item);
-  }
-  const box = el('div', 'skeleton-box');
-  box.setAttribute('aria-busy', 'true');
-  box.append(el('span', 'sr-only', 'Завантаження'), wrap);
-  return box;
-}
 
 function setStatus(el, text, kind = '') {
   el.textContent = text;
@@ -258,9 +274,13 @@ function handleSessionError(err) {
 // No copy on this device yet: ask the server who we are and pick the screen.
 async function loadHome() {
   showScreen('loading');
+  const stop = startLoading();
   try {
-    showHome(await (getSession() ? bootstrap() : signIn()), true);
+    const home = await (getSession() ? bootstrap() : signIn());
+    stop();
+    showHome(home, true);
   } catch (err) {
+    stop();
     if (handleSessionError(err)) return;
     if (err.message === 'Network error') {
       return showError('Немає зв’язку з сервером. Перевірте інтернет і спробуйте ще раз.');
@@ -497,6 +517,7 @@ function selectTab(name, email = null) {
   hideMargins();
   renderGreeting();
   document.body.dataset.tab = name;
+  updateBucket();
   window.dispatchEvent(new Event('resize')); // the page column width depends on the tab
   document.querySelectorAll('#main-tabs .tab').forEach((btn) => {
     const active = btn.dataset.tab === name;
@@ -1056,14 +1077,22 @@ function showTeamList() {
 async function loadTeam() {
   const status = $('team-status');
   setStatus(status, '');
-  if (!state.team) $('team-list').replaceChildren(skeleton('member', 4));
+  if (!state.team) {
+    state.team = loadPeople(state.user.id, 'team') || null;
+    if (state.team) renderTeam();
+  }
+  const stop = state.team ? () => {} : startLoading();
   try {
     const team = await listTeam();
-    if (state.tab !== 'team' || state.profileEmail) return; // user moved on
+    stop();
+    savePeople(state.user.id, 'team', team);
+    const changed = JSON.stringify(team) !== JSON.stringify(state.team);
     state.team = team;
+    if (state.tab !== 'team' || state.profileEmail) return; // user moved on
     setStatus(status, '');
-    renderTeam();
+    if (changed) renderTeam();
   } catch (err) {
+    stop();
     if (handleSessionError(err)) return;
     setStatus(status, errorText(err), 'error');
   }
@@ -1134,7 +1163,7 @@ function renderProfileNotes() {
   const inFolder = notes.filter((n) => (n.folder_id || '') === state.profileFolder);
   const shown = profile.user.me ? sortedForView(inFolder) : inFolder;
   $('profile-bar').querySelector('.sort-btn').hidden = !profile.user.me;
-  const grid = state.view === 'grid';
+  const grid = isGrid();
   list.classList.toggle('grid', grid);
   const cards = shown.map(renderProfileNote);
   if (grid && cards.length) layoutGrid(list, cards);
@@ -1172,22 +1201,31 @@ async function openProfile(email) {
   }
 
   // Show what we already know while the profile loads.
-  const seen = state.profiles.get(email);
+  // Show what we already know while the profile loads: seen before (here or on this device),
+  // or at least the name from the team list. The margins load at the same time.
+  const seen = state.profiles.get(email) || loadPeople(state.user.id, `profile:${email}`);
   const known = (state.team || []).find((m) => m.id === email || m.email === email);
+  let stop = () => {};
   if (seen) {
     show(seen);
     showMargins(seen.user);
   } else {
-    if (known) $('profile-card').replaceChildren(el('h2', 'profile-name', known.name));
-    $('profile-notes').replaceChildren(skeleton('note', 3));
+    if (known) {
+      $('profile-card').replaceChildren(el('h2', 'profile-name', known.name));
+      showMargins({ ...known, me: false });
+    }
+    stop = startLoading();
   }
   try {
     const profile = await getProfile(email);
+    stop();
     state.profiles.set(email, profile);
+    savePeople(state.user.id, `profile:${email}`, profile);
     if (state.profileEmail !== email) return; // user opened something else
     if (!seen || JSON.stringify(profile) !== JSON.stringify(seen)) show(profile);
-    if (!seen) showMargins(profile.user);
+    showMargins(profile.user);
   } catch (err) {
+    stop();
     if (handleSessionError(err)) return;
     if (state.profileEmail !== email) return;
     if (errorCode(err) === 'NOT_FOUND') {
@@ -1409,7 +1447,7 @@ function renderMyNotes() {
   const notes = displayNotes();
   const form = $('note-editor');
   if (list.contains(form)) $('my-bar').after(form); // keep the open editor out of the rebuild
-  const grid = state.view === 'grid';
+  const grid = isGrid();
   list.classList.toggle('grid', grid);
   list.classList.toggle('sorted', Boolean(state.sort));
   const rows = notes.map(renderMyNote);
@@ -1430,9 +1468,9 @@ function renderMyNotes() {
 // Sorting only changes what is shown: the own order (sort_order) is kept, so turning
 // the sorting off brings it back. Pinned notes stay on top either way.
 const SORTS = {
-  deadline: { label: 'За дедлайном' },
-  color: { label: 'За кольором' },
-  created: { label: 'За датою запису' },
+  deadline: { label: 'За дедлайном', item: 'Дедлайн' },
+  color: { label: 'За кольором', item: 'Колір' },
+  created: { label: 'За датою запису', item: 'Дата запису' },
 };
 
 function colorRank(color) {
@@ -1478,11 +1516,19 @@ function sortedForView(notes) {
 
 const GRID_MIN_COL = 210; // px
 const GRID_MAX_COLS = 4;
+const GRID_GAP = 38; // px: the gap between columns holds the drag handle (CSS 2.4rem)
+
+// Phones show notes as a list only; the choice made on a computer stays as it is.
+const phoneQuery = window.matchMedia('(max-width: 640px)');
+
+function isGrid() {
+  return state.view === 'grid' && !phoneQuery.matches;
+}
 
 // Grid: equal columns; each note goes to the shortest column, in order, so pinned notes
 // (they come first) take the tops of the columns.
 function layoutGrid(list, rows) {
-  const gap = 12;
+  const gap = GRID_GAP;
   const width = list.clientWidth || list.parentElement.clientWidth;
   const count = Math.max(1, Math.min(GRID_MAX_COLS, Math.floor((width + gap) / (GRID_MIN_COL + gap))));
   const columns = Array.from({ length: count }, () => el('div', 'grid-col'));
@@ -1498,12 +1544,12 @@ function layoutGrid(list, rows) {
 let gridTimer = null;
 
 function relayoutGrid() {
-  if (state.view !== 'grid') return;
+  if (!isGrid()) return;
   const mine = state.tab === 'my' && state.myNotes;
   const profile = state.tab === 'team' && state.profile && !$('profile-view').hidden;
   if (!mine && !profile) return;
   const list = $(mine ? 'my-list' : 'profile-notes');
-  const cols = Math.max(1, Math.min(GRID_MAX_COLS, Math.floor((list.clientWidth + 12) / (GRID_MIN_COL + 12))));
+  const cols = Math.max(1, Math.min(GRID_MAX_COLS, Math.floor((list.clientWidth + GRID_GAP) / (GRID_MIN_COL + GRID_GAP))));
   if (String(cols) === list.dataset.cols) return;
   if (mine) renderMyNotes();
   else renderProfileNotes();
@@ -1519,7 +1565,7 @@ function setView(view) {
 
 // The grid gets a wider page column; the water and the bucket follow it.
 function applyViewWidth() {
-  document.body.classList.toggle('notes-grid', state.view === 'grid');
+  document.body.classList.toggle('notes-grid', isGrid());
   window.dispatchEvent(new Event('resize'));
 }
 
@@ -1532,7 +1578,10 @@ function setSort(sort) {
 // The same buttons sit on «Мої нотатки» and on profiles: one choice for all pages.
 function renderViewTools() {
   document.querySelectorAll('.sort-btn').forEach((sortBtn) => {
-    sortBtn.replaceChildren(icon('sort'), el('span', 'view-btn-label', state.sort ? SORTS[state.sort].label : 'Сортування'));
+    // Only the symbol until a sorting is chosen; then its full name
+    sortBtn.replaceChildren(icon('sort'));
+    if (state.sort) sortBtn.append(el('span', 'view-btn-label', SORTS[state.sort].label));
+    sortBtn.setAttribute('aria-label', state.sort ? `Сортування: ${SORTS[state.sort].label}` : 'Сортування');
     sortBtn.classList.toggle('active', Boolean(state.sort));
     sortBtn.title = state.sort ? `${SORTS[state.sort].label}. Натисніть ще раз на нього в меню, щоб повернути свій порядок` : 'Сортування';
   });
@@ -1583,12 +1632,13 @@ function toggleSortMenu(event) {
   sortAnchor = anchor;
   const node = el('div', 'tb-menu sort-menu');
   node.setAttribute('role', 'menu');
+  node.append(el('p', 'sort-head muted', 'Сортувати за:'));
   Object.entries(SORTS).forEach(([key, info]) => {
     const item = el('button', `tb-menu-item${state.sort === key ? ' active' : ''}`);
     item.type = 'button';
     item.setAttribute('role', 'menuitemcheckbox');
     item.setAttribute('aria-checked', String(state.sort === key));
-    item.append(icon(state.sort === key ? 'check' : 'sort'), el('span', 'mi-label', info.label));
+    item.append(icon(state.sort === key ? 'check' : 'sort'), el('span', 'mi-label', info.item));
     item.addEventListener('click', () => { closeSortMenu(); setSort(key); });
     node.append(item);
   });
@@ -1967,7 +2017,7 @@ function startDrag(event, row, handle) {
   event.preventDefault();
   const list = $('my-list');
   const pinned = row.classList.contains('pinned');
-  const grid = state.view === 'grid';
+  const grid = isGrid();
   const startOrder = visibleNotes().map((n) => n.id);
   let lastY = event.clientY;
   let lastX = event.clientX;
@@ -2171,7 +2221,7 @@ function openEditor(note = null, statusText = '') {
   updateCounter();
   $('btn-new-note').hidden = true;
   const row = state.editingId && rowOf(state.editingId);
-  if (row && state.view !== 'grid') {
+  if (row && !isGrid()) {
     // Edit in place: the form takes the note's spot and the page stays where it was.
     const top = row.getBoundingClientRect().top;
     placeEditor();
@@ -2195,7 +2245,7 @@ function placeEditor() {
   const form = $('note-editor');
   $('my-list').querySelectorAll('.note-row.editing').forEach((r) => r.classList.remove('editing'));
   const row = state.editingId && rowOf(state.editingId);
-  if (row && state.view === 'grid') {
+  if (row && isGrid()) {
     // Grid columns are narrow: the form opens above the grid, the note is hidden meanwhile.
     row.classList.add('editing');
     if ($('my-bar').nextElementSibling !== form) $('my-bar').after(form);
@@ -2331,7 +2381,7 @@ async function openVersions() {
   $('versions-preview').replaceChildren();
   $('btn-versions-restore').disabled = true;
   setStatus($('versions-status'), '');
-  $('versions-list').replaceChildren(skeleton('line', 4));
+  $('versions-list').replaceChildren(lineLoader());
   $('versions-dialog').showModal();
   try {
     const list = await listNoteVersions(id);
@@ -2407,8 +2457,12 @@ function bindEvents() {
   window.addEventListener('storage', (event) => {
     if (event.key === 'tn_session') location.reload();
   });
-  initBucket({ listScores, submitScore, onSessionError: handleSessionError, errorText });
+  initBucket({
+    listScores, submitScore, onSessionError: handleSessionError, errorText,
+    viewerId: () => (state.user ? state.user.id : ''),
+  });
   initMargins({
+    viewerId: () => (state.user ? state.user.id : ''),
     onSessionError: handleSessionError,
     errorText,
     setStatus: (text, kind) => setStatus($(state.tab === 'my' ? 'my-status' : 'profile-status'), text, kind),
@@ -2458,7 +2512,11 @@ function bindEvents() {
     btn.addEventListener('click', () => setView('grid'));
   });
   renderViewTools();
-  document.body.classList.toggle('notes-grid', state.view === 'grid');
+  document.body.classList.toggle('notes-grid', isGrid());
+  phoneQuery.addEventListener('change', () => {
+    applyViewWidth();
+    renderShownNotes();
+  });
   window.addEventListener('resize', () => {
     clearTimeout(gridTimer);
     gridTimer = setTimeout(relayoutGrid, 150);

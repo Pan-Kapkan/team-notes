@@ -45,9 +45,72 @@ export function clearCache() {
   timer = null;
   try {
     localStorage.removeItem(KEY);
+    localStorage.removeItem(PEOPLE_KEY);
+    localStorage.removeItem(MARKS_KEY);
   } catch (err) {
     // Storage is blocked: nothing was kept.
   }
+}
+
+// Colleagues (the team list and profiles opened before) and the marks on profile margins,
+// kept on this device too, so «Команда», profiles and margins show at once and are refreshed
+// in the background. Both belong to one signed-in person (userId) and go on sign-out.
+const PEOPLE_KEY = 'tn_people';
+const MARKS_KEY = 'tn_marks';
+const MAX_PROFILES = 20;
+const MAX_MARK_PAGES = 8;
+const MAX_MARKS_CHARS = 1500000; // margins with many pictures are big: keep them within reason
+
+function readStore(key, userId) {
+  try {
+    const data = JSON.parse(localStorage.getItem(key));
+    return data && data.user === userId && data.items && typeof data.items === 'object' ? data.items : {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function writeStore(key, userId, items, max, maxChars = Infinity) {
+  // The newest first; the oldest go when there are too many or they take too much room.
+  const keys = Object.keys(items).sort((a, b) => (items[b].at || 0) - (items[a].at || 0));
+  let kept = {};
+  let size = 0;
+  for (const k of keys.slice(0, max)) {
+    const len = JSON.stringify(items[k]).length;
+    if (size + len > maxChars) continue;
+    kept[k] = items[k];
+    size += len;
+  }
+  try {
+    if (!getSession()) return;
+    localStorage.setItem(key, JSON.stringify({ user: userId, items: kept }));
+  } catch (err) {
+    try { localStorage.removeItem(key); } catch (e) { /* blocked */ }
+  }
+}
+
+// The team list ('team') and profiles (by the key they were opened with), or undefined.
+export function loadPeople(userId, key) {
+  const item = readStore(PEOPLE_KEY, userId)[key];
+  return item ? item.data : undefined;
+}
+
+export function savePeople(userId, key, data) {
+  const items = readStore(PEOPLE_KEY, userId);
+  items[key] = { at: Date.now(), data };
+  writeStore(PEOPLE_KEY, userId, items, MAX_PROFILES + 1);
+}
+
+// Marks of one profile's margins, or undefined.
+export function loadMarks(userId, key) {
+  const item = readStore(MARKS_KEY, userId)[key];
+  return item ? item.data : undefined;
+}
+
+export function saveMarks(userId, key, marks) {
+  const items = readStore(MARKS_KEY, userId);
+  items[key] = { at: Date.now(), data: marks };
+  writeStore(MARKS_KEY, userId, items, MAX_MARK_PAGES, MAX_MARKS_CHARS);
 }
 
 window.addEventListener('pagehide', flushCache);

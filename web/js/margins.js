@@ -2,6 +2,7 @@
 // profile. The margins are fixed on screen (they do not scroll) and exist only where the
 // window is wide enough. All user content goes in with textContent / validated data URLs.
 import { listMarks, saveMark, moveMark, deleteMark, restoreMark } from './api.js';
+import { loadMarks, saveMarks } from './cache.js';
 import { icon } from './icons.js';
 
 const MIN_MARGIN = 150; // px: narrower margins are not shown (phones, small windows)
@@ -45,7 +46,7 @@ function button(className, iconName, label, text) {
 
 export function initMargins(options) {
   hooks = { ...hooks, ...options };
-  addButton = button('margin-add', 'plus', 'Залишити на полях: текст, малюнок або картинку');
+  addButton = button('margin-add', 'plus', 'Залишити прикольчик');
   addButton.setAttribute('aria-haspopup', 'true');
   addButton.hidden = true;
   addButton.addEventListener('click', toggleAddMenu);
@@ -62,9 +63,18 @@ export function initMargins(options) {
 }
 
 // Shows the margins of a profile (user from getProfile) and loads its marks.
+// The marks kept on this device show at once; the server's answer replaces them.
 export async function showMargins(user) {
+  const key = user.id || user.email;
+  if (current && current.key === key) { // already shown (and loading): only the details changed
+    current.user = { ...current.user, ...user };
+    layout();
+    return;
+  }
   const token = {};
-  current = { key: user.id || user.email, user, marks: [], token };
+  const viewer = hooks.viewerId ? hooks.viewerId() : '';
+  const kept = viewer ? loadMarks(viewer, key) : undefined;
+  current = { key, user, marks: Array.isArray(kept) ? kept : [], token, viewer };
   layout();
   try {
     const marks = await listMarks(current.key);
@@ -109,7 +119,7 @@ function marginBoxes() {
   if (!column) return { left: null, right: null };
   const rect = column.getBoundingClientRect();
   const left = { left: GAP, top, width: rect.left - GAP, height: bottom - top };
-  const right = { left: rect.right, top, width: window.innerWidth - rect.right - GAP, height: bottom - top };
+  const right = { left: rect.right, top, width: document.documentElement.clientWidth - rect.right - GAP, height: bottom - top };
   return {
     left: left.width >= MIN_MARGIN && left.height > 120 ? left : null,
     right: right.width >= MIN_MARGIN && right.height > 120 ? right : null,
@@ -142,12 +152,17 @@ function availableSide(side) {
 
 // ---------- Marks ----------
 
+function keepMarks() {
+  if (current && current.viewer) saveMarks(current.viewer, current.key, current.marks);
+}
+
 function renderMarks() {
   if (!areas) return;
   areas.left.node.replaceChildren();
   areas.right.node.replaceChildren();
   updateAddFrame();
   if (!current) return;
+  keepMarks();
   // Bottom first: the mark placed, moved or resized last is drawn on top.
   current.marks.sort((a, b) => (a.z || 0) - (b.z || 0));
   current.marks.forEach((mark, i) => {
