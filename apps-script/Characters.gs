@@ -67,7 +67,7 @@ function ensureCharacterColumn_() {
   var names = CHARACTERS_.map(function (c) { return c.name; });
   var props = PropertiesService.getScriptProperties();
   var sheet = getSheet_('Users');
-  var stamp = function () { return names.join('|') + '#' + sheet.getMaxRows() + '#photo1'; };
+  var stamp = function () { return names.join('|') + '#' + sheet.getMaxRows() + '#photo2'; };
   var headers = getHeaders_('Users');
   if (props.getProperty('CHARACTER_LIST') === stamp() && headers.indexOf('character') !== -1 &&
       headers.indexOf(CHARACTER_PHOTO_HEADER_) !== -1) return;
@@ -94,26 +94,50 @@ function ensureCharacterColumn_() {
  * The lookup table in the formula is built from CHARACTERS_, so it follows the list.
  */
 function ensureCharacterPhotos_(sheet, col, rows) {
-  var headers = getHeaders_('Users');
-  var photoCol = headers.indexOf(CHARACTER_PHOTO_HEADER_) + 1;
+  // The column is found by its header or by its formula: an older broken formula shows #ERROR!.
+  var formulas = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getFormulas()[0];
+  var photoCol = getHeaders_('Users').indexOf(CHARACTER_PHOTO_HEADER_) + 1;
+  formulas.forEach(function (f, i) { if (!photoCol && f.indexOf(CHARACTER_PHOTOS_URL_) !== -1) photoCol = i + 1; });
+  // Extra copies of a broken column (it could be added again on every opening) go away.
+  for (var i = formulas.length; i >= 1; i--) {
+    if (i !== photoCol && formulas[i - 1].indexOf(CHARACTER_PHOTOS_URL_) !== -1) {
+      sheet.deleteColumn(i);
+      if (i < photoCol) photoCol--;
+    }
+  }
   if (photoCol < 1) {
     sheet.insertColumnAfter(col);
     photoCol = col + 1;
   }
-  var table = [];
-  CHARACTERS_.forEach(function (c) {
-    [c.name, c.key].concat(c.aliases).forEach(function (n) { table.push('"' + n + '","' + c.key + '"'); });
-    if (c.aliases.length) table.push('"' + c.aliases[0] + ' (' + c.name + ')","' + c.key + '"');
-  });
-  var source = sheet.getRange(2, col, 1, 1).getA1Notation().replace(/\d+$/, '');
-  var range = source + '2:' + source;
-  sheet.getRange(1, photoCol).setFormula('={"' + CHARACTER_PHOTO_HEADER_ + '"; ARRAYFORMULA(IF(LEN(' + range + '), ' +
-    'IFERROR(IMAGE("' + CHARACTER_PHOTOS_URL_ + '" & VLOOKUP(TRIM(' + range + '), {' + table.join(';') + '}, 2, FALSE) & ".jpg", 1), ""), ""))}')
+  var all = sheet.getRange(1, photoCol, sheet.getMaxRows(), 1);
+  all.clearDataValidations(); // a new column copies the dropdown of `character`
+  if (sheet.getMaxRows() > 1) sheet.getRange(2, photoCol, sheet.getMaxRows() - 1, 1).clearContent();
+  sheet.getRange(1, photoCol).setFormula(characterPhotoFormula_(sheet.getRange(1, col).getA1Notation().replace(/\d+$/, '')))
     .setFontWeight('bold');
   sheet.setColumnWidth(photoCol, 56);
   if (rows > 0) sheet.setRowHeights(2, rows, 52);
   headersMemo_ = {};
   rowsMemo_ = {};
+}
+
+/**
+ * The header formula of character_photo for the `character` column letter. No inline arrays
+ * ({…}): their separators depend on the spreadsheet's language and broke the first version.
+ * Row 1 gets the header text; a row with a known character gets its portrait, others stay empty.
+ */
+function characterPhotoFormula_(letter) {
+  var range = letter + '1:' + letter;
+  var text = 'LOWER(TRIM(' + range + '))';
+  var esc = function (n) { return characterWord_(n) ? n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : ''; };
+  var key = 'NA()';
+  CHARACTERS_.slice().reverse().forEach(function (c) {
+    var names = [c.name, c.key].concat(c.aliases).map(esc).filter(Boolean).join('|');
+    // The whole cell, or «name (other name)» on either side of the brackets.
+    var pattern = '^(' + names + ')$|^(' + names + ') *\\(|\\( *(' + names + ') *\\)$';
+    key = 'IF(REGEXMATCH(' + text + ', "' + pattern + '"), "' + c.key + '", ' + key + ')';
+  });
+  return '=ARRAYFORMULA(IF(ROW(' + range + ') = 1, "' + CHARACTER_PHOTO_HEADER_ + '", IF(LEN(' + range + '), ' +
+    'IFERROR(IMAGE("' + CHARACTER_PHOTOS_URL_ + '" & ' + key + ' & ".jpg", 1), ""), "")))';
 }
 
 // Empty rows kept under the data: in Users for people added by hand (the dropdown is already
