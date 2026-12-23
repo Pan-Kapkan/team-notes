@@ -111,9 +111,9 @@ body {
 
 .logo {
   display: flex; align-items: center; gap: 0.45rem;
-  margin: 0; font-size: 18px; font-weight: 600; white-space: nowrap;
+  margin: 0; font-size: 18.8px; font-weight: 600; white-space: nowrap;
 }
-.logo-icon { width: 1.6rem; height: auto; display: block; }
+.logo-icon { width: calc(1.6rem * 18.8 / 18); height: auto; display: block; }
 
 .container {
   flex: 1;
@@ -1138,9 +1138,9 @@ body.team-photo-open #site-footer, body.team-photo-open .margin-add { display: n
 /* The card next to the pointer: the same card as the team list had */
 .team-person { position: fixed; z-index: 40; width: max-content; min-width: 340px; max-width: calc(100vw - 16px); box-sizing: border-box; margin: 0; padding: 0.8rem 0.9rem; font-size: 0.9rem; pointer-events: none; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
 .team-person .member-meta { margin: 0; }
-/* Sizes on screen: name 16 px, bio and badge 15 px. A long name (with the badge) widens the card; the bio never does. */
-.team-person .member-name { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.team-person-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+/* Sizes on screen: name 17 px, bio and badge 15 px. A long name (with the badge) widens the card; the bio never does. */
+.team-person .member-name { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.team-person-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 6px; }
 .team-person-me { flex-shrink: 0; font-size: 15px; font-weight: 600; line-height: 1.3; padding: 0.1rem 0.55rem; border-radius: 999px; background: var(--accent); color: var(--accent-text); white-space: nowrap; }
 .team-person .member-text { flex: 1; }
 .team-person-bio { font-size: 15px; width: 0; min-width: 100%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; }
