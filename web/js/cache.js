@@ -47,6 +47,7 @@ export function clearCache() {
     localStorage.removeItem(KEY);
     localStorage.removeItem(PEOPLE_KEY);
     localStorage.removeItem(MARKS_KEY);
+    marksInMemory.clear();
   } catch (err) {
     // Storage is blocked: nothing was kept.
   }
@@ -58,7 +59,7 @@ export function clearCache() {
 const PEOPLE_KEY = 'tn_people';
 const MARKS_KEY = 'tn_marks';
 const MAX_PROFILES = 20;
-const MAX_MARK_PAGES = 8;
+const MAX_MARK_PAGES = 16;
 const MAX_MARKS_CHARS = 1500000; // margins with many pictures are big: keep them within reason
 
 function readStore(key, userId) {
@@ -101,13 +102,19 @@ export function savePeople(userId, key, data) {
   writeStore(PEOPLE_KEY, userId, items, MAX_PROFILES + 1);
 }
 
-// Marks of one profile's margins, or undefined.
+// Marks of one profile's margins, or undefined. Those loaded since the page was opened are also
+// kept in memory: margins with many pictures may not all fit into the device copy.
+const marksInMemory = new Map();
+
 export function loadMarks(userId, key) {
+  const kept = marksInMemory.get(`${userId}:${key}`);
+  if (kept) return kept;
   const item = readStore(MARKS_KEY, userId)[key];
   return item ? item.data : undefined;
 }
 
 export function saveMarks(userId, key, marks) {
+  marksInMemory.set(`${userId}:${key}`, marks);
   const items = readStore(MARKS_KEY, userId);
   items[key] = { at: Date.now(), data: marks };
   writeStore(MARKS_KEY, userId, items, MAX_MARK_PAGES, MAX_MARKS_CHARS);

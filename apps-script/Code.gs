@@ -38,6 +38,7 @@ function getActions_() {
     listNoteVersions: actionListNoteVersions_,
     listTeam: actionListTeam_,
     getProfile: actionGetProfile_,
+    prefetchTeam: actionPrefetchTeam_,
     updateProfile: actionUpdateProfile_,
     savePalettes: actionSavePalettes_,
     listMarks: actionListMarks_,

@@ -111,7 +111,7 @@ body {
 
 .logo {
   display: flex; align-items: center; gap: 0.45rem;
-  margin: 0; font-size: 1.2rem; font-weight: 700; white-space: nowrap;
+  margin: 0; font-size: 18px; font-weight: 600; white-space: nowrap;
 }
 .logo-icon { width: 1.6rem; height: auto; display: block; }
 
@@ -253,7 +253,7 @@ body {
 .note { padding: 1rem 1.25rem; }
 
 .note-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
-.note-title { margin: 0; font-size: 1.35rem; line-height: 1.3; overflow-wrap: anywhere; } /* as big as a heading 1 used to be */
+.note-title { margin: 0; font-size: calc(1rem * 15.6 / 14.4); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; } /* 15.6 px on screen (lists are zoomed to 0.9) */
 .note-meta { margin: 0.2rem 0 0.5rem; }
 
 .note-body {
@@ -427,9 +427,10 @@ img.avatar { object-fit: cover; background: var(--border); }
 .rich .blk[data-indent="2"] { margin-left: 3em; }
 .rich .blk[data-indent="3"] { margin-left: 4.5em; }
 .rich .blk[data-indent="4"] { margin-left: 6em; }
-.rich .blk[data-type="h1"] { font-size: 1.17em; font-weight: 700; margin: 0.6em 0 0.2em; line-height: 1.3; }
-.rich .blk[data-type="h2"] { font-size: 1em; font-weight: 700; margin: 0.5em 0 0.15em; line-height: 1.3; }
-.rich .blk[data-type="h3"] { font-size: 1.03em; font-weight: 700; margin: 0.4em 0 0.1em; }
+/* One kind of heading (# and the older ## / ###): 15 px semibold next to 14.4 px text */
+.rich .blk[data-type="h1"], .rich .blk[data-type="h2"], .rich .blk[data-type="h3"] {
+  font-size: calc(1em * 15 / 14.4); font-weight: 600; margin: 0.5em 0 0.15em; line-height: 1.3;
+}
 .rich > .blk:first-child { margin-top: 0; }
 .rich .blk[data-type="ul"], .rich .blk[data-type="ol"] { padding-left: 1.5em; }
 .rich .blk[data-type="ul"]::before {
@@ -500,7 +501,8 @@ img.avatar { object-fit: cover; background: var(--border); }
 .tb-inline.mi-underline { text-decoration: underline; }
 .tb-inline.mi-strike { text-decoration: line-through; }
 .tb-menu-item.mi-semibold .mi-label, .tb-menu-item.mi-semibold .mi-mark { font-weight: 600; }
-.tb-h { font-weight: 600; font-size: 0.95rem; }
+.tb-h { font-weight: 600; font-size: 0.95rem; gap: 0.15em; }
+.tb-h .tb-pre { font-size: 0.8em; color: var(--muted); }
 .tb-h sub { font-size: 0.65em; font-weight: 600; position: relative; top: 0.3em; line-height: 0; vertical-align: baseline; margin-left: 0.05em; }
 .tb-color {
   font-weight: 600; font-size: 0.85rem;
@@ -627,7 +629,8 @@ body.is-dragging, body.is-dragging * { user-select: none; cursor: grabbing !impo
 .topbar-left { display: flex; align-items: center; gap: 1.25rem; min-width: 0; }
 .topbar-right { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
 .topbar .tabs { margin: 0; border-bottom: 0; }
-.topbar .tab { padding: 0.55rem 0.8rem; border-bottom-width: 3px; }
+.topbar .tab { padding: 0.55rem 0.8rem; border-bottom-width: 3px; font-size: 18px; font-weight: 600; }
+.user-chip .user-name-text { font-size: 18px; font-weight: 600; }
 .tabs[hidden] { display: none; }
 
 .icon-btn {
@@ -662,7 +665,8 @@ body.is-dragging, body.is-dragging * { user-select: none; cursor: grabbing !impo
   flex: 1; min-width: 0; margin: 0; border-bottom: 0;
   overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin;
 }
-.folder-tab { display: inline-flex; align-items: center; gap: 0.4rem; }
+.folder-tab { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 600; }
+.folder-tab .folder-name { font-size: calc(1rem * 16.8 / 15); } /* 16.8 px on screen (the bar is zoomed to 0.9375) */
 .folder-tab .count {
   font-size: 0.75rem; font-weight: 500; color: var(--muted);
   background: var(--hover); border-radius: 999px; padding: 0 0.45rem;
@@ -722,7 +726,8 @@ body.is-dragging, body.is-dragging * { user-select: none; cursor: grabbing !impo
   .logo { order: 1; }
   .topbar-right { order: 2; margin-left: auto; }
   .topbar .tabs { order: 3; width: 100%; margin: 0 -0.75rem; padding: 0 0.25rem; }
-  .topbar .tab { flex: 1; padding: 0.55rem 0.5rem; }
+  .topbar .tab { flex: 1; padding: 0.55rem 0.5rem; font-size: 16px; }
+  .logo { font-size: 17px; }
   .user-chip .user-name-text { display: none; }
   .user-chip { padding: 0.2rem; }
   .welcome { margin-bottom: 0.5rem; }
@@ -1131,7 +1136,7 @@ body.team-photo-open #site-footer, body.team-photo-open .margin-add { display: n
 /* The card next to the pointer: the same card as the team list had */
 .team-person { position: fixed; z-index: 40; width: 340px; margin: 0; padding: 0.8rem 0.9rem; font-size: 0.9rem; pointer-events: none; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
 .team-person .member-meta { margin: 0; }
-.team-person-bio { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.team-person-bio { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; }
 /* Touch screens: the card stands under the photo, the page scrolls if needed */
 .team-stage.touch { justify-content: flex-start; overflow-y: auto; }
 .team-stage.touch .team-photo { height: auto; width: 100%; }

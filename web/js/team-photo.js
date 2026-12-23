@@ -58,6 +58,13 @@ export function initTeamPhoto(container, options) {
   window.addEventListener('resize', () => { if (!stage.hidden) layout(); });
 }
 
+// Loads the photo ahead of time (after the own notes), so «Команда» shows it at once.
+export function preloadTeamPhoto() {
+  const img = new Image();
+  img.decoding = 'async';
+  img.src = PHOTO;
+}
+
 export function showTeamPhoto(visible) {
   if (!parts) return;
   parts.stage.hidden = !visible;
@@ -104,7 +111,7 @@ function hitArea(member, shape) {
   return link;
 }
 
-// The same card as the team list had: avatar, name («Це ви» for oneself), up to 3 lines of bio.
+// The same card as the team list had: avatar, name («Це ви» for oneself), up to 6 lines of bio, line breaks kept.
 function show(member, at) {
   clearTimeout(timer);
   const { card } = parts;

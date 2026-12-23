@@ -172,6 +172,11 @@ function actionListTeam_(user) {
   } catch (err) {
     console.error('ensureCharacterSheet_: ' + (err && err.stack || err));
   }
+  try {
+    addCharacterPeopleToUsers_();
+  } catch (err) {
+    console.error('addCharacterPeopleToUsers_: ' + (err && err.stack || err));
+  }
   var counts = publicNoteCounts_();
   return activeUsers_().map(function (member) {
     member.public_notes = counts[member.email] || 0;
@@ -373,4 +378,23 @@ function actionSavePalettes_(user, payload) {
     updateRow_('Users', row._row, { palettes: JSON.stringify(palettes) });
     return palettes;
   });
+}
+
+/**
+ * Action `prefetchTeam`: what the site loads in the background after «Мої нотатки», so «Команда»
+ * and colleagues' profiles open at once: the team (as listTeam) and, for every colleague, the
+ * profile (as getProfile: public notes only) and the marks on its margins (as listMarks).
+ * One request instead of one per colleague; the sheets are read once (Db.gs keeps them).
+ */
+function actionPrefetchTeam_(user) {
+  var team = actionListTeam_(user);
+  var people = team
+    .filter(function (member) { return !member.me; })
+    .map(function (member) {
+      return {
+        profile: actionGetProfile_(user, { id: member.id }),
+        marks: actionListMarks_(user, { id: member.id })
+      };
+    });
+  return { team: team, people: people };
 }
