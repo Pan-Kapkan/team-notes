@@ -5,7 +5,8 @@
  *
  * To change the photo or its set of characters:
  *   1. replace web/img/team.jpg and the outlines in web/js/team-outlines.js (keys as below), and
- *      put a square portrait of each character into web/img/characters/<key>.jpg (160 × 160);
+ *      put a square portrait of each character into web/img/characters/<key>.jpg (160 × 160)
+ *      and a copy named after its English name in lower case into web/img/characters/by-name/;
  *   2. edit this list (key, English name for the dropdown, other names still recognized);
  *   3. deploy. The dropdown updates itself on the next opening of «Команда».
  * A person whose character is not in the list (or not on the new photo) is simply not on the
@@ -27,7 +28,7 @@ var CHARACTERS_ = [
 var characterIndex_ = null;
 
 // The site serves the portraits shown next to the dropdown (column character_photo).
-var CHARACTER_PHOTOS_URL_ = 'https://pan-kapkan.github.io/team-notes/img/characters/';
+var CHARACTER_PHOTOS_URL_ = 'https://pan-kapkan.github.io/team-notes/img/characters/by-name/';
 var CHARACTER_PHOTO_HEADER_ = 'character_photo';
 
 function characterWord_(text) {
@@ -67,7 +68,7 @@ function ensureCharacterColumn_() {
   var names = CHARACTERS_.map(function (c) { return c.name; });
   var props = PropertiesService.getScriptProperties();
   var sheet = getSheet_('Users');
-  var stamp = function () { return names.join('|') + '#' + sheet.getMaxRows() + '#photo2'; };
+  var stamp = function () { return names.join('|') + '#' + sheet.getMaxRows() + '#photo3'; };
   var headers = getHeaders_('Users');
   if (props.getProperty('CHARACTER_LIST') === stamp() && headers.indexOf('character') !== -1 &&
       headers.indexOf(CHARACTER_PHOTO_HEADER_) !== -1) return;
@@ -90,54 +91,40 @@ function ensureCharacterColumn_() {
 
 /**
  * The column right of `character` shows the chosen character's portrait in every row, new rows
- * too: one formula in its header cell fills the whole column (nothing is written into the rows).
- * The lookup table in the formula is built from CHARACTERS_, so it follows the list.
+ * too. Its header is plain text; one formula in row 2 fills the column below. The formula has no
+ * argument separators at all (they are «,» or «;» depending on the spreadsheet's language, which
+ * broke the first two versions): the portrait file is named after the dropdown name in lower case,
+ * web/img/characters/by-name/<name>.jpg, so the cell text itself makes the address.
+ * Broken copies of the column from those versions (#ERROR! headers) are removed first.
  */
 function ensureCharacterPhotos_(sheet, col, rows) {
-  // The column is found by its header or by its formula: an older broken formula shows #ERROR!.
-  var formulas = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getFormulas()[0];
-  var photoCol = getHeaders_('Users').indexOf(CHARACTER_PHOTO_HEADER_) + 1;
-  formulas.forEach(function (f, i) { if (!photoCol && f.indexOf(CHARACTER_PHOTOS_URL_) !== -1) photoCol = i + 1; });
-  // Extra copies of a broken column (it could be added again on every opening) go away.
-  for (var i = formulas.length; i >= 1; i--) {
-    if (i !== photoCol && formulas[i - 1].indexOf(CHARACTER_PHOTOS_URL_) !== -1) {
+  var width = sheet.getLastColumn();
+  var heads = sheet.getRange(1, 1, 1, width).getDisplayValues()[0];
+  var formulas = sheet.getRange(1, 1, 1, width).getFormulas()[0];
+  for (var i = width; i > col; i--) {
+    var h = String(heads[i - 1]).trim();
+    if (h === CHARACTER_PHOTO_HEADER_ || h.charAt(0) === '#' || formulas[i - 1].indexOf('img/characters') !== -1) {
       sheet.deleteColumn(i);
-      if (i < photoCol) photoCol--;
     }
   }
-  if (photoCol < 1) {
-    sheet.insertColumnAfter(col);
-    photoCol = col + 1;
+  sheet.insertColumnAfter(col);
+  var photoCol = col + 1;
+  sheet.getRange(1, photoCol, sheet.getMaxRows(), 1).clearDataValidations().clearContent();
+  sheet.getRange(1, photoCol).setValue(CHARACTER_PHOTO_HEADER_).setFontWeight('bold');
+  if (sheet.getMaxRows() > 1) {
+    var letter = sheet.getRange(1, col).getA1Notation().replace(/\d+$/, '');
+    sheet.getRange(2, photoCol).setFormula(characterPhotoFormula_(letter));
   }
-  var all = sheet.getRange(1, photoCol, sheet.getMaxRows(), 1);
-  all.clearDataValidations(); // a new column copies the dropdown of `character`
-  if (sheet.getMaxRows() > 1) sheet.getRange(2, photoCol, sheet.getMaxRows() - 1, 1).clearContent();
-  sheet.getRange(1, photoCol).setFormula(characterPhotoFormula_(sheet.getRange(1, col).getA1Notation().replace(/\d+$/, '')))
-    .setFontWeight('bold');
   sheet.setColumnWidth(photoCol, 56);
   if (rows > 0) sheet.setRowHeights(2, rows, 52);
   headersMemo_ = {};
   rowsMemo_ = {};
 }
 
-/**
- * The header formula of character_photo for the `character` column letter. No inline arrays
- * ({…}): their separators depend on the spreadsheet's language and broke the first version.
- * Row 1 gets the header text; a row with a known character gets its portrait, others stay empty.
- */
+/** Row 2 formula of character_photo for the `character` column letter (no separators inside). */
 function characterPhotoFormula_(letter) {
-  var range = letter + '1:' + letter;
-  var text = 'LOWER(TRIM(' + range + '))';
-  var esc = function (n) { return characterWord_(n) ? n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : ''; };
-  var key = 'NA()';
-  CHARACTERS_.slice().reverse().forEach(function (c) {
-    var names = [c.name, c.key].concat(c.aliases).map(esc).filter(Boolean).join('|');
-    // The whole cell, or «name (other name)» on either side of the brackets.
-    var pattern = '^(' + names + ')$|^(' + names + ') *\\(|\\( *(' + names + ') *\\)$';
-    key = 'IF(REGEXMATCH(' + text + ', "' + pattern + '"), "' + c.key + '", ' + key + ')';
-  });
-  return '=ARRAYFORMULA(IF(ROW(' + range + ') = 1, "' + CHARACTER_PHOTO_HEADER_ + '", IF(LEN(' + range + '), ' +
-    'IFERROR(IMAGE("' + CHARACTER_PHOTOS_URL_ + '" & ' + key + ' & ".jpg", 1), ""), "")))';
+  return '=ARRAYFORMULA(IMAGE("' + CHARACTER_PHOTOS_URL_ + '" & ENCODEURL(LOWER(TRIM(' +
+    letter + '2:' + letter + '))) & ".jpg"))';
 }
 
 // Empty rows kept under the data: in Users for people added by hand (the dropdown is already
