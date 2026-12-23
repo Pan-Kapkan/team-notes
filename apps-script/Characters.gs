@@ -68,7 +68,7 @@ function ensureCharacterColumn_() {
   var names = CHARACTERS_.map(function (c) { return c.name; });
   var props = PropertiesService.getScriptProperties();
   var sheet = getSheet_('Users');
-  var stamp = function () { return names.join('|') + '#' + sheet.getMaxRows() + '#photo3'; };
+  var stamp = function () { return names.join('|') + '#' + sheet.getMaxRows() + '#photo4'; };
   var headers = getHeaders_('Users');
   if (props.getProperty('CHARACTER_LIST') === stamp() && headers.indexOf('character') !== -1 &&
       headers.indexOf(CHARACTER_PHOTO_HEADER_) !== -1) return;
@@ -123,8 +123,54 @@ function ensureCharacterPhotos_(sheet, col, rows) {
 
 /** Row 2 formula of character_photo for the `character` column letter (no separators inside). */
 function characterPhotoFormula_(letter) {
-  return '=ARRAYFORMULA(IMAGE("' + CHARACTER_PHOTOS_URL_ + '" & ENCODEURL(LOWER(TRIM(' +
-    letter + '2:' + letter + '))) & ".jpg"))';
+  return '=ARRAYFORMULA(IFERROR(IMAGE("' + CHARACTER_PHOTOS_URL_ + '" & ENCODEURL(LOWER(TRIM(' +
+    letter + '2:' + letter + '))) & ".jpg")))';
+}
+
+/**
+ * TEMPORARY, until the character_photo column is confirmed working: after each «Команда» opening
+ * writes what the Users sheet shows to the spreadsheet «Team Notes — character diag» (created
+ * once, owned by the script owner). Only the column names right of `character`, their formulas,
+ * the photo cell of row 2 and the error go there, never people's data. Never throws.
+ */
+function writeCharacterDiag_(error) {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var out = [['time', new Date().toISOString()], ['error', error || '']];
+    try {
+      out.push(['locale', getSpreadsheet_().getSpreadsheetLocale()]);
+      headersMemo_ = {};
+      var sheet = getSheet_('Users');
+      var width = sheet.getLastColumn();
+      var heads = sheet.getRange(1, 1, 1, width).getDisplayValues()[0];
+      var col = heads.indexOf('character') + 1;
+      out.push(['columns', width + ' of ' + sheet.getMaxColumns() + ', character at ' + col]);
+      out.push(['stamp', props.getProperty('CHARACTER_LIST') || '']);
+      for (var c = Math.max(col, 1); c <= width; c++) {
+        var r1 = sheet.getRange(1, c), r2 = sheet.getRange(2, c);
+        out.push(['col ' + c + ' row1', heads[c - 1] + ' | ' + r1.getFormula()]);
+        if (c > col) {
+          out.push(['col ' + c + ' row2', r2.getDisplayValue() + ' | ' + r2.getFormula() +
+            ' | validation: ' + !!r2.getDataValidation()]);
+        }
+      }
+    } catch (readErr) {
+      out.push(['read error', String(readErr && readErr.stack || readErr)]);
+    }
+    var id = props.getProperty('CHARACTER_DIAG_ID');
+    var file = null;
+    try { file = id ? SpreadsheetApp.openById(id) : null; } catch (e) { file = null; }
+    if (!file) {
+      file = SpreadsheetApp.create('Team Notes — character diag');
+      props.setProperty('CHARACTER_DIAG_ID', file.getId());
+    }
+    var diag = file.getSheets()[0];
+    diag.clear();
+    out = out.map(function (r) { return [r[0], "'" + String(r[1]).slice(0, 45000)]; });
+    diag.getRange(1, 1, out.length, 2).setValues(out);
+  } catch (ignored) {
+    // diagnostics must never break the team page
+  }
 }
 
 // Empty rows kept under the data: in Users for people added by hand (the dropdown is already

@@ -165,7 +165,15 @@ function publicNoteCounts_() {
 
 /** Action `listTeam`: active team members with their public note count and photo character. */
 function actionListTeam_(user) {
-  ensureCharacterColumn_();
+  // The team page must open even if the Users photo column can't be set up; what happened is
+  // written to a separate diagnostics file (column names only, no people's data).
+  var error = '';
+  try {
+    ensureCharacterColumn_();
+  } catch (err) {
+    error = String(err && err.stack || err);
+  }
+  writeCharacterDiag_(error);
   var counts = publicNoteCounts_();
   return activeUsers_().map(function (member) {
     member.public_notes = counts[member.email] || 0;
