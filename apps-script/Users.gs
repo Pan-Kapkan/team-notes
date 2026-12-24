@@ -51,7 +51,8 @@ function actionMe_(user) {
     general_folder: own ? cellText_(own.general_folder).trim() : '',
     greeting: own ? cellText_(own.greeting).trim() : '',
     greeting_hidden: own ? isTrue_(own.greeting_hidden) : false,
-    palettes: own ? readPalettes_(own.palettes) : { note: [], text: [] }
+    palettes: own ? readPalettes_(own.palettes) : { note: [], text: [] },
+    gender: own ? genderOf_(own) : 'f'
   };
 }
 
@@ -146,6 +147,7 @@ function activeUsers_() {
         position: cellText_(row.position).trim(),
         bio: cellText_(row.bio).trim(),
         avatar: cellText_(row.avatar).trim(),
+        gender: genderOf_(row),
         character: characterByEmail_()[email] || ''
       };
     })
@@ -173,6 +175,11 @@ function actionListTeam_(user) {
     console.error('ensureCharacterSheet_: ' + (err && err.stack || err));
   }
   try {
+    ensureGenderColumn_();
+  } catch (err) {
+    console.error('ensureGenderColumn_: ' + (err && err.stack || err));
+  }
+  try {
     addCharacterPeopleToUsers_();
   } catch (err) {
     console.error('addCharacterPeopleToUsers_: ' + (err && err.stack || err));
@@ -196,13 +203,12 @@ function actionGetProfile_(user, payload) {
   var owner = { email: email };
 
   // Public notes in the owner's own order (pinned first, then their manual order).
-  var rows = readRows_('Notes')
-    .filter(function (row) {
-      return normalizeEmail_(row.author_email) === email &&
-        cellText_(row.visibility) === 'public' &&
-        !isTrue_(row.deleted);
-    })
-    .sort(byMyOrder_);
+  var authored = readRows_('Notes').filter(function (row) {
+    return normalizeEmail_(row.author_email) === email && !isTrue_(row.deleted);
+  });
+  var rows = authored.filter(function (row) { return cellText_(row.visibility) === 'public'; }).sort(byMyOrder_);
+  // Only whether the owner has hidden notes at all: never their text, titles or number.
+  var hasHidden = authored.length > rows.length;
 
   // Folders are shown to colleagues only when they hold at least one public note.
   var folderRows = ownFolders_(owner, readRowsIfAny_('Folders'));
@@ -219,6 +225,7 @@ function actionGetProfile_(user, payload) {
       body: cellText_(row.body),
       color: noteColor_(row.color),
       pinned: isTrue_(row.pinned),
+      deadline: isValidDay_(cellText_(row.deadline)) ? cellText_(row.deadline) : '',
       folder_id: folderId,
       created_at: cellText_(row.created_at),
       updated_at: cellText_(row.updated_at)
@@ -235,6 +242,7 @@ function actionGetProfile_(user, payload) {
   var own = findOwnUserRow_(email);
 
   member.public_notes = notes.length;
+  member.has_hidden_notes = hasHidden;
   member.me = email === user.email;
   return {
     user: member,
@@ -397,4 +405,31 @@ function actionPrefetchTeam_(user) {
       };
     });
   return { team: team, people: people };
+}
+
+// The nicks of the men in the team when the column `gender` appeared (Олег, 2026-12-24). Used once,
+// to fill the column; after that the owner sets `gender` in the sheet (m = man, f or empty = woman).
+var GENDER_SETUP_ = 'v1';
+var GENDER_MEN_ = ['matthew', 'kapkan', 'bayaz'];
+
+/** 'm' or 'f' (the default) from the Users column `gender`. */
+function genderOf_(row) {
+  return cellText_(row.gender).trim().toLowerCase() === 'm' ? 'm' : 'f';
+}
+
+/** Once (per GENDER_SETUP_): adds Users.gender and fills its empty cells: m for GENDER_MEN_, else f. */
+function ensureGenderColumn_() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('GENDER_SETUP') === GENDER_SETUP_) return;
+  withLock_(function () {
+    ensureColumns_('Users');
+    var updates = [];
+    readRows_('Users').forEach(function (row) {
+      if (!normalizeEmail_(row.email) || cellText_(row.gender).trim()) return;
+      var man = GENDER_MEN_.indexOf(cellText_(row.name).trim().toLowerCase()) !== -1;
+      updates.push({ row: row._row, value: man ? 'm' : 'f' });
+    });
+    updateColumn_('Users', 'gender', updates);
+  });
+  props.setProperty('GENDER_SETUP', GENDER_SETUP_);
 }
