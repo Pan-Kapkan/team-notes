@@ -493,6 +493,9 @@ function closeGame() {
   const g = game;
   game = null;
   cancelAnimationFrame(g.raf);
+  // Leaving in the middle of a game ends it: its score counts as a record if it is better.
+  // The next opening starts a new game from zero.
+  if (g.state === 'play' || g.state === 'pause') keepScore(g);
   document.removeEventListener('keydown', gameKey, true);
   document.body.classList.remove('game-open');
   g.overlay.classList.remove('open');
@@ -538,22 +541,22 @@ function layoutGame() {
   draw();
 }
 
-const HINT = 'Пробіл — почати, P — пауза, Esc — вийти';
+const HINT = 'Пробіл — почати, Esc — пауза';
 
-/** P during the game: the field stops and says so; P again goes on from the same moment. */
-function togglePause() {
-  if (game.state === 'play') {
-    game.state = 'pause';
-    cancelAnimationFrame(game.raf);
-    const box = game.message;
-    box.replaceChildren(el('h2', '', 'Пауза'), el('p', 'bg-hint muted', 'P — продовжити, Esc — вийти'));
-    box.hidden = false;
-  } else if (game.state === 'pause') {
-    game.message.hidden = true;
-    game.state = 'play';
-    game.last = performance.now();
-    game.raf = requestAnimationFrame(tick);
-  }
+/** Esc during the game: the field stops and says so. Space goes on from the same moment, Esc again closes. */
+function pause() {
+  game.state = 'pause';
+  cancelAnimationFrame(game.raf);
+  const box = game.message;
+  box.replaceChildren(el('h2', '', 'Пауза'), el('p', 'bg-hint muted', 'Пробіл — продовжити, Esc — вийти'));
+  box.hidden = false;
+}
+
+function resume() {
+  game.message.hidden = true;
+  game.state = 'play';
+  game.last = performance.now();
+  game.raf = requestAnimationFrame(tick);
 }
 
 function showMessage(kind, extra = {}) {
@@ -652,9 +655,15 @@ async function gameOver() {
   const score = Math.floor(g.score);
   g.scoreValue.textContent = String(score);
   showMessage('over', { score, record: score > g.best && score > 0, ice: Boolean(g.iceSeen) });
+  keepScore(g);
+  if (g.boardError) showBoardError(g);
+}
+
+/** Keeps the game's score on this device and sends it; the server keeps only the best one. */
+function keepScore(g) {
+  const score = Math.floor(g.score);
   if (score > 0 && score >= (readJson(PENDING_KEY)?.score || 0)) writeJson(PENDING_KEY, { score, viewer: viewer() });
   sendPendingScore(g);
-  if (g.boardError) showBoardError(g);
 }
 
 function viewer() {
@@ -841,11 +850,14 @@ function move(delta) {
 
 function gameKey(event) {
   if (!game) return;
-  if (event.key === 'Escape') { event.preventDefault(); closeGame(); return; }
-  // By the physical key, so P works in the Ukrainian layout too (there it types «з»).
-  if (event.code === 'KeyP' && (game.state === 'play' || game.state === 'pause')) {
+  if (event.key === 'Escape') {
     event.preventDefault();
-    togglePause();
+    if (game.state === 'play') pause();
+    else closeGame();
+    return;
+  }
+  if (game.state === 'pause') {
+    if (event.key === ' ') { event.preventDefault(); resume(); }
     return;
   }
   if (game.state === 'play') {
