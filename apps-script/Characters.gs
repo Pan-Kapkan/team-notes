@@ -8,7 +8,7 @@
  * After that it never changes the sheet, so the owner's own pictures, nicks and emails stay.
  *
  * To change the photo or its set of characters:
- *   1. replace web/img/team.jpg and the outlines in web/js/team-outlines.js (keys as below), and
+ *   1. replace web/img/team.webp and the outlines in web/js/team-outlines.js (keys as below), and
  *      put a square portrait of each character into web/img/characters/<key>.jpg (160 × 160);
  *   2. edit this list (key, English name, other names still recognized) and the rows of the
  *      sheet Characters (or raise CHARACTER_SETUP_ to have new characters added below).

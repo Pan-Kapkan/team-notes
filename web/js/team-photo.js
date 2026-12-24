@@ -10,7 +10,7 @@ import { OUTLINES } from './team-outlines.js';
 
 const SHOW_DELAY = 300; // ms
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const PHOTO = new URL('../img/team.jpg', import.meta.url).href;
+const PHOTO = new URL('../img/team.webp', import.meta.url).href;
 
 let parts = null; // { stage, photo, hits, card, status }
 let opts = { avatar: null, hrefOf: null };
@@ -42,8 +42,8 @@ export function initTeamPhoto(container, options) {
   const stage = el('div', 'team-stage');
   stage.hidden = true;
   const wrap = el('div', 'team-photo-wrap');
-  const photo = svg('svg', { class: 'team-photo', viewBox: '0 72 640 568', role: 'group', 'aria-label': 'Фото команди' });
-  const image = svg('image', { href: PHOTO, width: 640, height: 640 });
+  const photo = svg('svg', { class: 'team-photo', viewBox: '0 0 1920 1080', role: 'group', 'aria-label': 'Фото команди' });
+  const image = svg('image', { href: PHOTO, width: 1920, height: 1080 });
   const hits = svg('g');
   photo.append(image, hits);
   const card = el('div', 'team-person');
