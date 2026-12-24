@@ -6,14 +6,18 @@
  *  - The owner can leave marks on their own profile too (never anonymous there).
  *  - Anonymous marks: the author is kept in the sheet (so they can edit their mark), but
  *    is never returned to anyone; the API only says whether the mark is the caller's own.
- * Pictures and drawings are small data URLs stored right in the sheet cell.
+ * Pictures and drawings are small data URLs stored right in the sheet cell. A GIF keeps its
+ * animation, so it is not shrunk: up to about 1 MB, its data URL is split over the cell and rows of
+ * the sheet MarkParts (a cell holds at most 50 000 characters).
  * z: stacking order on the profile; the mark placed (or moved, or resized) last is on top.
  */
 
 var MARK_KINDS = ['text', 'draw', 'image'];
 var MARK_TEXT_MAX = 500;
 var MARK_DATA_URL_MAX = 45000; // a sheet cell holds at most 50 000 characters
-var MARK_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/]+={0,2}$/;
+var MARK_DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+\/]+={0,2}$/;
+var MARK_GIF_MAX = 1400000; // characters of a GIF data URL: a file of about 1 MB
+var MARK_CELL_MAX = 45000;
 var MARK_WIDTH_MIN = 40;
 var MARK_WIDTH_MAX = 600;
 var MARKS_PER_PROFILE_MAX = 300;
@@ -56,7 +60,7 @@ function actionSaveMark_(user, payload) {
       if (normalizeEmail_(row.author_email) !== user.email) throw apiError_('NOT_FOUND', 'Mark not found');
       var kind = cellText_(row.kind);
       var fields = {
-        data: validateMarkData_(kind, payload.data),
+        data: storeMarkData_(cellText_(row.id), validateMarkData_(kind, payload.data)),
         anonymous: anonymous && normalizeEmail_(row.profile_email) !== user.email,
         side: place.side, x: place.x, y: place.y, w: place.w,
         frame: frame && kind === 'text',
@@ -77,13 +81,14 @@ function actionSaveMark_(user, payload) {
     }).length;
     if (count >= MARKS_PER_PROFILE_MAX) throw apiError_('VALIDATION', 'This profile has too many marks');
 
+    var markId = newId_();
     var mark = {
-      id: newId_(),
+      id: markId,
       profile_email: member.email,
       author_email: user.email,
       anonymous: anonymous,
       kind: newKind,
-      data: validateMarkData_(newKind, payload.data),
+      data: storeMarkData_(markId, validateMarkData_(newKind, payload.data)),
       side: place.side, x: place.x, y: place.y, w: place.w,
       created_at: now,
       updated_at: now,
@@ -219,9 +224,55 @@ function validateMarkData_(kind, data) {
     if (text.length > MARK_TEXT_MAX) throw apiError_('VALIDATION', 'Text is longer than ' + MARK_TEXT_MAX + ' characters');
     return text;
   }
-  if (data.length > MARK_DATA_URL_MAX) throw apiError_('VALIDATION', 'Image is too large');
-  if (!MARK_DATA_URL_RE.test(data)) throw apiError_('VALIDATION', 'Image must be PNG, JPEG or WebP');
+  var gif = data.indexOf('data:image/gif;') === 0;
+  if (data.length > (gif ? MARK_GIF_MAX : MARK_DATA_URL_MAX)) throw apiError_('VALIDATION', 'Image is too large');
+  if (!MARK_DATA_URL_RE.test(data)) throw apiError_('VALIDATION', 'Image must be PNG, JPEG, WebP or GIF');
   return data;
+}
+
+/**
+ * Keeps a mark's data: returns what goes into its own cell and puts the rest (a big GIF) into
+ * rows of MarkParts, reusing the mark's old rows and empty ones. Call inside withLock_.
+ */
+function storeMarkData_(markId, data) {
+  var rest = [];
+  for (var at = MARK_CELL_MAX; at < data.length; at += MARK_CELL_MAX) rest.push(data.slice(at, at + MARK_CELL_MAX));
+  var rows = readRowsIfAny_('MarkParts');
+  var old = rows.filter(function (r) { return cellText_(r.mark_id) === markId; })
+    .sort(function (a, b) { return Number(a.part) - Number(b.part); });
+  if (!rest.length && !old.length) return data.slice(0, MARK_CELL_MAX);
+  ensureSheet_('MarkParts');
+  var free = rows.filter(function (r) { return !cellText_(r.mark_id); });
+  rest.forEach(function (chunk, i) {
+    var fields = { mark_id: markId, part: i + 1, data: chunk };
+    var row = old[i] || free.shift();
+    if (row) updateRow_('MarkParts', row._row, fields);
+    else appendRow_('MarkParts', fields);
+  });
+  old.slice(rest.length).forEach(function (row) {
+    updateRow_('MarkParts', row._row, { mark_id: '', part: '', data: '' });
+  });
+  return data.slice(0, MARK_CELL_MAX);
+}
+
+var markPartsCache_ = null;
+
+/** mark id -> the rest of its data (joined MarkParts rows), for the marks that have any. */
+function markParts_() {
+  var rows = readRowsIfAny_('MarkParts');
+  if (markPartsCache_ && markPartsCache_.rows === rows) return markPartsCache_.map;
+  var byMark = {};
+  rows.forEach(function (r) {
+    var id = cellText_(r.mark_id);
+    if (id) (byMark[id] = byMark[id] || []).push(r);
+  });
+  var map = {};
+  Object.keys(byMark).forEach(function (id) {
+    map[id] = byMark[id].sort(function (a, b) { return Number(a.part) - Number(b.part); })
+      .map(function (r) { return cellText_(r.data); }).join('');
+  });
+  markPartsCache_ = { rows: rows, map: map };
+  return map;
 }
 
 /** Shape returned to the client. The author's email is never sent. */
@@ -234,7 +285,7 @@ function toMark_(row, user, names) {
   return {
     id: cellText_(row.id),
     kind: cellText_(row.kind),
-    data: cellText_(row.data),
+    data: cellText_(row.data) + (markParts_()[cellText_(row.id)] || ''),
     side: cellText_(row.side) === 'right' ? 'right' : 'left',
     x: num(row.x, 0),
     y: num(row.y, 0),

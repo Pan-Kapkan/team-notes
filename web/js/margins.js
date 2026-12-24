@@ -9,7 +9,8 @@ const MIN_MARGIN = 150; // px: narrower margins are not shown (phones, small win
 const GAP = 12; // px between a margin and the page column / window edge
 const TEXT_MAX = 500;
 const DATA_MAX = 44000; // the server accepts up to 45 000 characters
-const DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+const DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
+const GIF_MAX = 1390000; // the server accepts a GIF data URL up to 1 400 000 characters (a file of about 1 MB)
 const PEN_COLORS = ['#e6e8ec', '#1d2330', '#d1342f', '#d9730d', '#e3c45a', '#1f8a4c', '#2f6fde', '#8b46d6'];
 
 let hooks = { onSessionError: () => false, errorText: (e) => String(e), setStatus: () => {} };
@@ -223,7 +224,7 @@ function place(node, mark, box) {
 }
 
 function authorText(mark) {
-  if (mark.anonymous) return mark.mine ? 'Анонімно (це ви)' : 'Анонімно';
+  if (mark.anonymous) return mark.mine ? 'Анонімно (це ти)' : 'Анонімно';
   return mark.author_name || 'Колега';
 }
 
@@ -235,7 +236,7 @@ function renderMark(mark) {
   } else if (DATA_URL_RE.test(mark.data)) {
     const img = el('img', 'mark-img');
     img.src = mark.data;
-    img.alt = mark.kind === 'draw' ? 'Малюнок' : 'Картинка';
+    img.alt = mark.kind === 'draw' ? 'Малюнок' : 'Фото';
     img.draggable = false;
     node.append(img);
   }
@@ -262,7 +263,7 @@ function renderMark(mark) {
     node.addEventListener('pointerdown', (e) => startMove(e, node, mark));
     // Corner handle: drag to make the mark bigger or smaller.
     const grip = el('span', 'mark-resize');
-    grip.title = 'Потягніть, щоб змінити розмір';
+    grip.title = 'Потягни, щоб змінити розмір';
     grip.addEventListener('pointerdown', (e) => startResize(e, node, mark));
     node.append(grip);
   }
@@ -519,7 +520,7 @@ function toggleAddMenu() {
   if (!current) return;
   const node = el('div', 'tb-menu margin-add-menu');
   node.setAttribute('role', 'menu');
-  [['text', 'text', 'Текст'], ['draw', 'brush', 'Малюнок'], ['image', 'image', 'Картинка']].forEach(([kind, iconName, label]) => {
+  [['text', 'text', 'Текст'], ['draw', 'brush', 'Малюнок'], ['image', 'image', 'Фото / GIF']].forEach(([kind, iconName, label]) => {
     const item = el('button', 'tb-menu-item');
     item.type = 'button';
     item.setAttribute('role', 'menuitem');
@@ -553,7 +554,7 @@ function closeMarkDialog() {
 const KIND_TITLES = {
   text: ['Текст на полях', 'Редагувати текст'],
   draw: ['Малюнок на полях', 'Редагувати малюнок'],
-  image: ['Картинка на полях', 'Змінити картинку'],
+  image: ['Фото / GIF на полях', 'Змінити фото / GIF'],
 };
 
 function openMarkDialog(kind, mark = null) {
@@ -572,7 +573,7 @@ function openMarkDialog(kind, mark = null) {
     area.maxLength = TEXT_MAX;
     area.rows = 5;
     area.value = mark ? mark.data : '';
-    area.placeholder = current.user.me ? 'Напишіть щось…' : 'Напишіть щось колезі…';
+    area.placeholder = current.user.me ? 'Напиши щось…' : 'Напиши щось колезі…';
     const counter = el('span', 'counter muted');
     const count = () => { counter.textContent = `${area.value.length} / ${TEXT_MAX}`; };
     area.addEventListener('input', count);
@@ -587,7 +588,7 @@ function openMarkDialog(kind, mark = null) {
     form.append(field, frameField);
     getData = async () => {
       const value = area.value.trim();
-      if (!value) throw new Error('Напишіть текст.');
+      if (!value) throw new Error('Напиши текст.');
       return { data: value, w: mark ? mark.w : 180, frame: frameBox.checked };
     };
     setTimeout(() => area.focus(), 0);
@@ -597,7 +598,7 @@ function openMarkDialog(kind, mark = null) {
     form.append(pad.node);
     getData = async () => {
       const out = pad.export();
-      if (!out) throw new Error('Спершу щось намалюйте.');
+      if (!out) throw new Error('Спершу щось намалюй.');
       return out;
     };
   } else {
@@ -605,7 +606,7 @@ function openMarkDialog(kind, mark = null) {
     form.append(picker.node);
     getData = async () => {
       const out = picker.value();
-      if (!out) throw new Error('Виберіть картинку.');
+      if (!out) throw new Error('Вибери фото або GIF.');
       return out;
     };
   }
@@ -988,7 +989,8 @@ function inkBox(ctx, W, H) {
   return { x, y, w: Math.min(W, maxX + pad + 1) - x, h: Math.min(H, maxY + pad + 1) - y };
 }
 
-// Picks a photo and shrinks it to fit a sheet cell (JPEG, at most 480 px on the long side).
+// Picks a photo or a GIF. A photo is shrunk to fit a sheet cell (JPEG, at most 480 px on the long
+// side); a GIF is kept as it is, so it stays animated (up to about 1 MB).
 function imagePicker(existing) {
   const wrap = el('div', 'image-pick');
   const preview = el('img', 'image-preview');
@@ -1000,21 +1002,24 @@ function imagePicker(existing) {
   input.type = 'file';
   input.accept = 'image/*';
   input.hidden = true;
-  const pick = el('button', 'btn btn-ghost btn-small', value ? 'Вибрати іншу' : 'Вибрати картинку');
+  const pick = el('button', 'btn btn-ghost btn-small', value ? 'Вибрати інше' : 'Вибрати фото або GIF');
   pick.type = 'button';
   pick.addEventListener('click', () => input.click());
-  const note = el('p', 'muted small', 'Картинка зменшиться до невеликого розміру.');
+  const HINT = 'Фото зменшиться до невеликого розміру, GIF лишиться анімованим (до 1 МБ).';
+  const note = el('p', 'muted small', HINT);
   input.addEventListener('change', async () => {
     const file = input.files && input.files[0];
     if (!file) return;
     try {
-      value = await shrinkImage(file);
+      value = file.type === 'image/gif' ? await readGif(file) : await shrinkImage(file);
       preview.src = value.data;
       preview.hidden = false;
-      pick.textContent = 'Вибрати іншу';
-      note.textContent = 'Картинка зменшиться до невеликого розміру.';
+      pick.textContent = 'Вибрати інше';
+      note.textContent = HINT;
     } catch (err) {
-      note.textContent = 'Не вдалося відкрити цей файл. Спробуйте JPEG або PNG.';
+      note.textContent = err.message === 'gif too large'
+        ? 'Цей GIF завеликий: можна до 1 МБ.'
+        : 'Не вдалося відкрити цей файл. Спробуй JPEG, PNG або GIF.';
     }
   });
   wrap.append(preview, pick, input, note);
@@ -1025,6 +1030,24 @@ function imagePicker(existing) {
       return { data: value.data, w: value.w || 200 };
     },
   };
+}
+
+// A GIF as it is (animation kept), 200 px wide on the margin at first (or less, if it is smaller).
+function readGif(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const data = String(reader.result || '');
+      if (!DATA_URL_RE.test(data)) { reject(new Error('bad file')); return; }
+      if (data.length > GIF_MAX) { reject(new Error('gif too large')); return; }
+      const img = new Image();
+      img.onload = () => resolve({ data, w: Math.max(40, Math.min(200, img.width)) });
+      img.onerror = () => reject(new Error('bad image'));
+      img.src = data;
+    };
+    reader.onerror = () => reject(new Error('bad file'));
+    reader.readAsDataURL(file);
+  });
 }
 
 function shrinkImage(file) {

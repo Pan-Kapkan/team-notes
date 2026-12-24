@@ -5,7 +5,7 @@
 /** Sheet names and their headers (row 1). Single source of truth for the schema. */
 var SCHEMA = {
   Users: ['email', 'name', 'role', 'active', 'created_at', 'position', 'bio', 'avatar', 'general_folder', 'greeting',
-    'greeting_hidden', 'palettes'],
+    'greeting_hidden', 'palettes', 'gender'],
   Characters: ['photo', 'name', 'nick', 'email'],
   Notes: ['id', 'author_email', 'title', 'body', 'visibility', 'created_at', 'updated_at', 'deleted',
     'pinned', 'sort_order', 'folder_id', 'deadline', 'color'],
@@ -13,6 +13,7 @@ var SCHEMA = {
   NoteVersions: ['id', 'note_id', 'author_email', 'title', 'body', 'created_at'],
   ProfileMarks: ['id', 'profile_email', 'author_email', 'anonymous', 'kind', 'data', 'side', 'x', 'y', 'w',
     'created_at', 'updated_at', 'deleted', 'z', 'frame'],
+  MarkParts: ['mark_id', 'part', 'data'],
   Messages: ['id', 'from_email', 'to_email', 'body', 'created_at', 'read_at'],
   Scores: ['game', 'email', 'score', 'created_at'],
   Sessions: ['token_hash', 'email', 'name', 'picture', 'created_at', 'last_used_at', 'expires_at']

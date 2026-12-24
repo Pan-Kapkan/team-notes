@@ -386,7 +386,12 @@ a.member:hover, a.member:focus-visible {
 .dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
 .dialog h2 { margin-top: 0; font-size: 1.15rem; }
 .profile-position { margin: 0 0 0.35rem; font-weight: 500; }
-.profile-bio { margin: 0.15rem 0 0; font-size: 0.9em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.profile-bio { margin: 0.15rem 0 0; font-size: calc(15px / 0.9); white-space: pre-wrap; overflow-wrap: anywhere; } /* 15 px on screen (#profile-card is zoomed to 0.9) */
+/* Without a bio the name stands level with the middle of the avatar */
+.profile.no-bio { align-items: center; }
+.profile.no-bio .profile-name { margin-bottom: 0; }
+/* «Так-так, це ти)» next to one's own name: as on the team photo card, 15 px on screen */
+.badge-me { flex-shrink: 0; font-size: calc(15px / 0.9); font-weight: 600; line-height: 1.3; padding: 0.1rem 0.55rem; border-radius: 999px; background: var(--accent); color: var(--accent-text); white-space: nowrap; }
 .profile-actions { margin-top: 0.75rem; }
 @media (max-width: 480px) { .dialog { padding: 1rem; } }
 
@@ -1152,3 +1157,12 @@ body.team-photo-open #site-footer, body.team-photo-open .margin-add { display: n
 .team-stage.touch .team-person .btn { margin-top: 0.6rem; }
 .team-stage.touch .team-person.hint { display: flex; align-items: center; justify-content: center; border: 1px dashed #2c323d; border-radius: 12px; }
 .team-person.hint p { margin: 0; color: #9aa2ae; }
+
+/* A profile with hidden notes only: the outline of a note and a line about it (15 px on screen) */
+.writing-skeleton { position: relative; min-height: 210px; display: flex; align-items: center; justify-content: center; padding: 20px; box-sizing: border-box; }
+.skeleton-lines { position: absolute; inset: 20px; display: flex; flex-direction: column; justify-content: space-between; }
+.skeleton-lines i { display: block; height: 12px; border-radius: 6px; background: var(--border); animation: skeleton-blink 1.8s ease-in-out infinite; }
+.skeleton-lines i:first-child { height: 16px; }
+@keyframes skeleton-blink { 50% { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .skeleton-lines i { animation: none; } }
+.skeleton-text { position: relative; max-width: 400px; margin: 0; padding: 12px 18px; border-radius: 10px; background: var(--card); text-align: center; font-size: calc(15px / 0.9); line-height: 1.5; overflow-wrap: anywhere; }
