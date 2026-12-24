@@ -906,6 +906,6 @@ function renderBoard(board, fresh = true) {
     return item;
   }));
   game.boardNote.textContent = (board.top || []).length
-    ? `Ваш рекорд: ${game.best}`
-    : 'Рекордів ще немає. Будьте першими!';
+    ? `Твій рекорд: ${game.best}`
+    : 'Рекордів ще немає. Стань першим!';
 }

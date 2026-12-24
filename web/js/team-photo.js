@@ -153,7 +153,7 @@ function clear() {
   card.className = 'team-person hint';
   card.style.left = '';
   card.style.top = '';
-  card.replaceChildren(el('p', '', 'Торкніться персонажа'));
+  card.replaceChildren(el('p', '', 'Торкнись персонажа'));
 }
 
 // Right of the pointer; where it does not fit, left of it.

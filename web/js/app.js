@@ -191,7 +191,7 @@ async function showSignIn(message = '') {
   try {
     await initAuth(loadHome);
   } catch (err) {
-    showError('Не вдалося завантажити вхід через Google. Перевірте інтернет або вимкніть блокувальник реклами для цього сайту.');
+    showError('Не вдалося завантажити вхід через Google. Перевір інтернет або вимкни блокувальник реклами для цього сайту.');
     return;
   }
   if ($('screen-signin').hidden) return;
@@ -255,10 +255,10 @@ function errorCode(err) {
 
 function errorText(err) {
   const code = errorCode(err);
-  if (code === 'NOT_FOUND') return 'Нотатку не знайдено: можливо, її вже видалено. Оновіть список.';
-  if (code === 'VALIDATION') return 'Сервер не прийняв дані. Перевірте заголовок і текст.';
-  if (err.message === 'Network error') return 'Немає зв’язку з сервером. Перевірте інтернет і спробуйте ще раз.';
-  return 'Сервер не зміг обробити запит. Спробуйте ще раз за хвилину.';
+  if (code === 'NOT_FOUND') return 'Нотатку не знайдено: можливо, її вже видалено. Онови список.';
+  if (code === 'VALIDATION') return 'Сервер не прийняв дані. Перевір заголовок і текст.';
+  if (err.message === 'Network error') return 'Немає зв’язку з сервером. Перевір інтернет і спробуй ще раз.';
+  return 'Сервер не зміг обробити запит. Спробуй ще раз за хвилину.';
 }
 
 // Session problems leave the home screen; everything else is shown next to the action.
@@ -267,7 +267,7 @@ function handleSessionError(err) {
   const code = errorCode(err);
   if (code === 'UNAUTHENTICATED') {
     keepDraft();
-    showSignIn('Сесія завершилась. Увійдіть ще раз.');
+    showSignIn('Сесія завершилась. Увійди ще раз.');
     return true;
   }
   if (code === 'FORBIDDEN') {
@@ -289,9 +289,9 @@ async function loadHome() {
     stop();
     if (handleSessionError(err)) return;
     if (err.message === 'Network error') {
-      return showError('Немає зв’язку з сервером. Перевірте інтернет і спробуйте ще раз.');
+      return showError('Немає зв’язку з сервером. Перевір інтернет і спробуй ще раз.');
     }
-    showError('Сервер не зміг обробити запит. Спробуйте ще раз за хвилину.');
+    showError('Сервер не зміг обробити запит. Спробуй ще раз за хвилину.');
   }
 }
 
@@ -363,7 +363,7 @@ function onChangeRejected(refused, err) {
       change('saveNote', { new_id: note.id, title: note.title, body: note.body, visibility: note.visibility },
         { keep: true });
       if (canRedraw()) renderMyNotes();
-      setStatus($('my-status'), 'Цю нотатку видалено на іншому пристрої. Ваш текст збережено як нову нотатку.', 'warn');
+      setStatus($('my-status'), 'Цю нотатку видалено на іншому пристрої. Твій текст збережено як нову нотатку.', 'warn');
       refreshLater();
       return;
     }
@@ -650,6 +650,14 @@ function renderProfileNote(note) {
   paintNoteBg(card, note.color);
   const head = el('div', 'note-head');
   head.append(el('h3', 'note-title', note.title || 'Без назви'));
+  // The deadline, as on own notes, but only to look at.
+  if (note.deadline && parseDay(note.deadline)) {
+    const tools = el('div', 'note-tools');
+    const wrap = el('div', 'deadline');
+    wrap.append(deadlineBadge(note.deadline, 'span'));
+    tools.append(wrap);
+    head.prepend(tools);
+  }
   card.append(head, noteBody(note));
   return card;
 }
@@ -681,15 +689,21 @@ function deadlineLabel(key) {
   return fmt.format(date).replace(/\.$/, '');
 }
 
+// The date of a deadline: yellow today, red when passed, blue ahead.
+function deadlineBadge(key, tag) {
+  const today = dayKey(new Date());
+  const badge = el(tag, `deadline-date${key < today ? ' overdue' : key === today ? ' today' : ' future'}`, deadlineLabel(key));
+  badge.title = key < today ? 'Дедлайн минув' : 'Дедлайн';
+  return badge;
+}
+
 // Deadline: the date (if set) and a calendar button, in place of the old pencil.
 function deadlineControl(note) {
   const wrap = el('div', 'deadline');
   const today = dayKey(new Date());
   if (note.deadline) {
-    const label = el('button', `deadline-date${note.deadline < today ? ' overdue' : note.deadline === today ? ' today' : ' future'}`,
-      deadlineLabel(note.deadline));
+    const label = deadlineBadge(note.deadline, 'button');
     label.type = 'button';
-    label.title = note.deadline < today ? 'Дедлайн минув' : 'Дедлайн';
     label.setAttribute('aria-haspopup', 'true');
     label.addEventListener('click', () => openCalendar(note, label));
     wrap.append(label);
@@ -1142,7 +1156,7 @@ function ownProfile() {
   const notes = state.myNotes.filter((n) => n.visibility === 'public')
     .map((n) => ({ ...n, folder_id: noteFolderId(n) }));
   return {
-    user: { ...state.user, me: true },
+    user: { ...state.user, me: true, has_hidden_notes: notes.length < state.myNotes.length },
     notes,
     folders: state.folders.filter((f) => notes.some((n) => n.folder_id === f.id)),
     general_folder: state.user.general_folder,
@@ -1155,9 +1169,10 @@ function renderProfile(profile) {
   const card = el('div', 'profile');
   const text = el('div', 'profile-text');
   const name = el('h2', 'profile-name', user.name);
-  if (user.me) name.append(el('span', 'badge badge-mine', 'Це ви'));
+  if (user.me) name.append(el('span', 'badge-me', 'Так-так, це ти)'));
   text.append(name);
   if (user.bio) text.append(el('p', 'profile-bio', user.bio));
+  card.classList.toggle('no-bio', !user.bio); // the name alone stands level with the middle of the avatar
   card.append(avatar(user, 'large'), text);
   $('profile-card').replaceChildren(card);
   renderProfileNotes();
@@ -1170,17 +1185,18 @@ function renderProfileNotes() {
   if (!profile) return;
   const notes = profile.notes || [];
   const general = profile.general_folder || 'Загальні';
-  const tabs = [];
-  const loose = notes.filter((n) => !n.folder_id).length;
-  if (loose) tabs.push({ id: '', name: general, count: loose });
+  // «Загальні» is always there, even empty; other folders only with public notes in them.
+  const tabs = [{ id: '', name: general, count: notes.filter((n) => !n.folder_id).length }];
   (profile.folders || []).forEach((f) => {
     const count = notes.filter((n) => n.folder_id === f.id).length;
     if (count) tabs.push({ id: f.id, name: f.name, count });
   });
-  if (!tabs.some((t) => t.id === state.profileFolder)) state.profileFolder = tabs.length ? tabs[0].id : '';
+  // On opening: the first tab with notes (an empty «Загальні» gives way to a folder with notes).
+  if (state.profileFolder === null) state.profileFolder = (tabs.find((t) => t.count) || tabs[0]).id;
+  if (!tabs.some((t) => t.id === state.profileFolder)) state.profileFolder = '';
 
   const nav = $('profile-folders');
-  $('profile-bar').hidden = tabs.length === 0;
+  $('profile-bar').hidden = false;
   nav.replaceChildren(...tabs.map((t) => {
     const tab = el('button', 'tab folder-tab');
     tab.type = 'button';
@@ -1209,12 +1225,29 @@ function renderProfileNotes() {
     list.replaceChildren(...cards);
     delete list.dataset.cols;
   }
-  if (notes.length === 0) {
+  if (!inFolder.length && profile.user.has_hidden_notes) list.append(writingSkeleton(profile.user));
+  else if (notes.length === 0) {
     list.append(el('p', 'empty muted', profile.user.me
-      ? 'У вас поки немає публічних нотаток.'
+      ? 'У тебе поки немає публічних нотаток.'
       : 'Тут поки немає публічних нотаток.'));
   }
   updateClamps(list);
+}
+
+// The owner writes, but nothing is public yet: the outline of a note with a line about it.
+// The server says only whether there are hidden notes, never what or how many.
+function writingSkeleton(user) {
+  const card = el('div', 'card writing-skeleton');
+  const lines = el('div', 'skeleton-lines');
+  lines.setAttribute('aria-hidden', 'true');
+  [34, 88, 72, 94, 61, 80, 42].forEach((w) => {
+    const line = el('i');
+    line.style.width = `${w}%`;
+    lines.append(line);
+  });
+  const ready = user.gender === 'm' ? 'готовий' : 'готова';
+  card.append(lines, el('p', 'skeleton-text', `${user.name} вже тут щось пише, але ще не ${ready} поділитися цим з іншими)`));
+  return card;
 }
 
 async function openProfile(email) {
@@ -1224,7 +1257,7 @@ async function openProfile(email) {
   $('profile-notes').replaceChildren();
   $('profile-bar').hidden = true;
   document.body.classList.add('profile-open');
-  state.profileFolder = '';
+  state.profileFolder = null; // picked when the profile is drawn
   const status = $('profile-status');
 
   const show = (profile) => {
@@ -1360,15 +1393,15 @@ async function chooseAvatar() {
   if (!file) return;
   const status = $('profile-form-status');
   if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
-    return setStatus(status, 'Оберіть фото у форматі JPG, PNG або WebP.', 'error');
+    return setStatus(status, 'Обери фото у форматі JPG, PNG або WebP.', 'error');
   }
   if (file.size > AVATAR_FILE_MAX) return setStatus(status, 'Файл завеликий (більше 15 МБ).', 'error');
   try {
     avatarDraft = await photoToAvatar(file);
-    setStatus(status, 'Фото вибрано. Натисніть «Зберегти».', 'warn');
+    setStatus(status, 'Фото вибрано. Натисни «Зберегти».', 'warn');
     renderAvatarPreview();
   } catch (err) {
-    setStatus(status, 'Не вдалося прочитати це фото. Спробуйте інше.', 'error');
+    setStatus(status, 'Не вдалося прочитати це фото. Спробуй інше.', 'error');
   }
 }
 
@@ -1423,7 +1456,7 @@ async function submitProfile(event) {
   const greeting = untouched ? null : typed;
   const status = $('profile-form-status');
 
-  if (!name) return setStatus(status, 'Вкажіть ім’я.', 'error');
+  if (!name) return setStatus(status, 'Вкажи ім’я.', 'error');
   if (name.length > 100) return setStatus(status, 'Ім’я довше за 100 символів.', 'error');
   if (bio.length > PROFILE_BIO_MAX) {
     return setStatus(status, `«Про себе» довше за ${PROFILE_BIO_MAX} символів.`, 'error');
@@ -1459,7 +1492,7 @@ async function submitProfile(event) {
       return;
     }
     const text = errorCode(err) === 'VALIDATION'
-      ? 'Сервер не прийняв дані. Перевірте довжину полів.'
+      ? 'Сервер не прийняв дані. Перевір довжину полів.'
       : errorText(err);
     setStatus(status, text, 'error');
   }
@@ -1495,7 +1528,7 @@ function renderMyNotes() {
   if (!form.hidden && state.editingId) placeEditor();
   if (state.myNotes && notes.length === 0) {
     list.append(el('p', 'empty muted',
-      'Тут поки порожньо. Створіть нотатку або перетягніть сюди наявну за ⋮⋮.'));
+      'Тут поки порожньо. Створи нотатку або перетягни сюди наявну'));
   }
   updateClamps(list);
   renderFolders();
@@ -1621,7 +1654,7 @@ function renderViewTools() {
     if (state.sort) sortBtn.append(el('span', 'view-btn-label', SORTS[state.sort].label));
     sortBtn.setAttribute('aria-label', state.sort ? `Сортування: ${SORTS[state.sort].label}` : 'Сортування');
     sortBtn.classList.toggle('active', Boolean(state.sort));
-    sortBtn.title = state.sort ? `${SORTS[state.sort].label}. Натисніть ще раз на нього в меню, щоб повернути свій порядок` : 'Сортування';
+    sortBtn.title = state.sort ? `${SORTS[state.sort].label}. Натисни ще раз на нього в меню, щоб повернути свій порядок` : 'Сортування';
   });
   document.querySelectorAll('.view-list-btn, .view-grid-btn').forEach((btn) => {
     const active = btn.classList.contains('view-grid-btn') ? state.view === 'grid' : state.view === 'list';
@@ -1680,7 +1713,7 @@ function toggleSortMenu(event) {
     item.addEventListener('click', () => { closeSortMenu(); setSort(key); });
     node.append(item);
   });
-  if (state.sort) node.append(el('p', 'sort-hint muted', 'Приберіть сортування, щоб повернути свій порядок'));
+  if (state.sort) node.append(el('p', 'sort-hint muted', 'Прибери сортування, щоб повернути свій порядок'));
   document.body.append(node);
   const box = anchor.getBoundingClientRect();
   node.style.left = `${Math.max(8, Math.min(box.right - node.offsetWidth, window.innerWidth - node.offsetWidth - 8))}px`;
@@ -1722,7 +1755,7 @@ function folderTab(id, name, count) {
   tab.classList.toggle('active', active);
   tab.setAttribute('aria-current', active ? 'true' : 'false');
   tab.title = id
-    ? `Папка «${name}». Затисніть і перетягніть, щоб змінити порядок`
+    ? `Папка «${name}». Затисни й перетягни, щоб змінити порядок`
     : 'Нотатки без папки';
   tab.append(el('span', 'folder-name', name));
   if (state.myNotes) tab.append(el('span', 'count', String(count)));
@@ -1903,7 +1936,7 @@ function submitFolder(event) {
   if (state.busy) return;
   const name = $('folder-name').value.trim().replace(/\s+/g, ' ');
   const status = $('folder-form-status');
-  if (!name) return setStatus(status, 'Вкажіть назву папки.', 'error');
+  if (!name) return setStatus(status, 'Вкажи назву папки.', 'error');
   if (name.length > 50) return setStatus(status, 'Назва довша за 50 символів.', 'error');
   $('folder-dialog').close();
   const folders = state.folders || [];
@@ -2402,7 +2435,7 @@ function submitEditor(event) {
   const body = values.body.trim();
   const status = $('editor-status');
 
-  if (!title && !body) return setStatus(status, 'Додайте заголовок або текст.', 'error');
+  if (!title && !body) return setStatus(status, 'Додай заголовок або текст.', 'error');
   if (title.length > 200) return setStatus(status, 'Заголовок довший за 200 символів.', 'error');
   if (body.length > BODY_MAX) return setStatus(status, `Текст довший за ${BODY_MAX} символів.`, 'error');
 
@@ -2442,7 +2475,7 @@ function restoreDraft() {
     const draft = JSON.parse(raw);
     if (draft.owner !== state.user.id) return; // someone else signed in
     if (state.tab !== 'my') selectTab('my');
-    openEditor(draft, 'Відновлено незбережену нотатку. Натисніть «Зберегти».');
+    openEditor(draft, 'Відновлено незбережену нотатку. Натисни «Зберегти».');
     $('note-editor').dataset.initial = '';
   } catch (err) {
     // A broken draft is simply dropped.
@@ -2479,7 +2512,7 @@ async function openVersions() {
     if (state.editingId !== id || !$('versions-dialog').open) return;
     versions = list;
     setStatus($('versions-status'), list.length ? '' :
-      'Попередніх версій ще немає. Вони з’являються, коли ви змінюєте й зберігаєте нотатку.');
+      'Попередніх версій ще немає. Вони з’являються, коли ти змінюєш і зберігаєш нотатку.');
     $('versions-list').replaceChildren(...list.map((v, i) => {
       const item = el('button', 'version-item');
       item.type = 'button';
@@ -2518,7 +2551,7 @@ function restoreVersion() {
   bodyEditor().setHistoryEnabled(Boolean(state.editingId));
   updateCounter();
   $('versions-dialog').close();
-  setStatus($('editor-status'), 'Версію відновлено в редакторі. Натисніть «Зберегти», щоб її залишити.', 'warn');
+  setStatus($('editor-status'), 'Версію відновлено в редакторі. Натисни «Зберегти», щоб її залишити.', 'warn');
 }
 
 // ---------- Start ----------
@@ -2642,7 +2675,7 @@ function bindEvents() {
 function start() {
   renderThemeButton();
   if (!isApiConfigured()) {
-    showError('API ще не підключено: вкажіть API_URL у js/config.js.');
+    showError('API ще не підключено: вкажи API_URL у js/config.js.');
     return;
   }
   bindEvents();
