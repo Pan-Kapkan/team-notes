@@ -1124,7 +1124,7 @@ body.notes-grid[data-tab="my"] main.container { max-width: 1008px; }
    the photo has a black background). The photo takes 86.5% of the stage height, centred, standing on the bottom. */
 .team-stage[hidden] { display: none !important; }
 .team-stage {
-  --photo-h: min(calc((100vh - var(--topbar-h)) * 0.865), calc(100vw * 568 / 640));
+  --photo-h: min(calc((100vh - var(--topbar-h)) * 0.865), calc(100vw * 1080 / 1920));
   position: fixed; z-index: 20; top: var(--topbar-h); left: 0; right: 0; bottom: 0;
   display: flex; flex-direction: column; justify-content: flex-end;
   background: #000; color: #e6e8ec; overflow: hidden;
@@ -1133,9 +1133,7 @@ html:has(body.team-photo-open) { overflow: hidden; }
 body.team-photo-open #site-footer, body.team-photo-open .margin-add { display: none; }
 .team-photo-wrap { display: flex; justify-content: center; }
 .team-photo {
-  display: block; height: var(--photo-h); width: calc(var(--photo-h) * 640 / 568);
-  -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent);
+  display: block; height: var(--photo-h); width: calc(var(--photo-h) * 1920 / 1080);
 }
 .team-photo a { cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
 .team-photo a path { fill: transparent; pointer-events: all; }

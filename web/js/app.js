@@ -1227,9 +1227,8 @@ function renderProfileNotes() {
   }
   if (!inFolder.length && profile.user.has_hidden_notes) list.append(writingSkeleton(profile.user));
   else if (notes.length === 0) {
-    list.append(el('p', 'empty muted', profile.user.me
-      ? 'У тебе поки немає публічних нотаток.'
-      : 'Тут поки немає публічних нотаток.'));
+    // The same text for everyone, the owner included: the own page looks as colleagues see it.
+    list.append(el('p', 'empty muted', 'Тут поки немає нотаток.'));
   }
   updateClamps(list);
 }
