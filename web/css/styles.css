@@ -872,7 +872,7 @@ body.mark-resizing, body.mark-resizing * { cursor: nwse-resize !important; user-
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .mark-img { display: block; width: 100%; height: auto; border-radius: 6px; user-select: none; }
-.mark-image .mark-img { box-shadow: 0 2px 8px var(--shadow); }
+.mark-image .mark-img { filter: drop-shadow(0 2px 6px var(--shadow)); } /* follows the picture's shape, so a transparent background stays clear */
 .mark-author {
   position: absolute; left: 0; bottom: calc(100% + 6px); white-space: nowrap; pointer-events: none;
   padding: 0.15rem 0.45rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600;
