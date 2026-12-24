@@ -41,6 +41,7 @@ function getActions_() {
     prefetchTeam: actionPrefetchTeam_,
     updateProfile: actionUpdateProfile_,
     savePalettes: actionSavePalettes_,
+    saveView: actionSaveView_,
     listMarks: actionListMarks_,
     saveMark: actionSaveMark_,
     moveMark: actionMoveMark_,

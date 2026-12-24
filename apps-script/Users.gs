@@ -52,7 +52,8 @@ function actionMe_(user) {
     greeting: own ? cellText_(own.greeting).trim() : '',
     greeting_hidden: own ? isTrue_(own.greeting_hidden) : false,
     palettes: own ? readPalettes_(own.palettes) : { note: [], text: [] },
-    gender: own ? genderOf_(own) : 'f'
+    gender: own ? genderOf_(own) : 'f',
+    view: own ? viewOf_(own) : ''
   };
 }
 
@@ -148,6 +149,7 @@ function activeUsers_() {
         bio: cellText_(row.bio).trim(),
         avatar: cellText_(row.avatar).trim(),
         gender: genderOf_(row),
+        view: viewOf_(row),
         character: characterByEmail_()[email] || ''
       };
     })
@@ -362,6 +364,26 @@ function readPalettes_(value) {
     // A broken cell means no saved colours.
   }
   return out;
+}
+
+/** 'list', 'grid' or '' (not chosen yet) from the Users column `view`: how the person shows notes. */
+function viewOf_(row) {
+  var view = cellText_(row.view).trim().toLowerCase();
+  return view === 'list' || view === 'grid' ? view : '';
+}
+
+/** Action `saveView`: {view} — 'list' or 'grid', how the user shows notes now. Colleagues open the
+ * user's profile in the same view. Returns {view}. */
+function actionSaveView_(user, payload) {
+  var view = payload && typeof payload.view === 'string' ? payload.view.trim().toLowerCase() : '';
+  if (view !== 'list' && view !== 'grid') throw apiError_('VALIDATION', 'view must be list or grid');
+  return withLock_(function () {
+    ensureColumns_('Users');
+    var row = findOwnUserRow_(user.email);
+    if (!row) throw apiError_('FORBIDDEN', 'User is not allowed');
+    if (viewOf_(row) !== view) updateRow_('Users', row._row, { view: view });
+    return { view: view };
+  });
 }
 
 /** Action `savePalettes`: {note, text} — replaces the user's saved colours. Returns them. */

@@ -1050,6 +1050,13 @@ function readGif(file) {
   });
 }
 
+/** True when any pixel of the picture is not fully opaque (a PNG or WebP with a transparent background). */
+function hasTransparency(ctx, canvas) {
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 3; i < data.length; i += 4) if (data[i] < 255) return true;
+  return false;
+}
+
 function shrinkImage(file) {
   return new Promise((resolve, reject) => {
     if (!file.type.startsWith('image/') || file.size > 15 * 1024 * 1024) { reject(new Error('bad file')); return; }
@@ -1064,12 +1071,24 @@ function shrinkImage(file) {
         canvas.width = Math.max(1, Math.round(img.width * scale));
         canvas.height = Math.max(1, Math.round(img.height * scale));
         const ctx = canvas.getContext('2d');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        for (const q of [0.82, 0.7, 0.58, 0.48]) {
-          const data = canvas.toDataURL('image/jpeg', q);
-          if (data.length <= DATA_MAX) { resolve({ data, w: Math.min(200, canvas.width) }); return; }
+        if (hasTransparency(ctx, canvas)) {
+          // A transparent background stays transparent: WebP (or PNG where the browser has no WebP).
+          for (const data of [canvas.toDataURL('image/webp', 0.9), canvas.toDataURL('image/webp', 0.75),
+            canvas.toDataURL('image/webp', 0.6), canvas.toDataURL('image/png')]) {
+            if (/^data:image\/(webp|png);/.test(data) && data.length <= DATA_MAX) {
+              resolve({ data, w: Math.min(200, canvas.width) });
+              return;
+            }
+          }
+        } else {
+          ctx.globalCompositeOperation = 'destination-over'; // JPEG has no transparency: white under the photo
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          for (const q of [0.82, 0.7, 0.58, 0.48]) {
+            const data = canvas.toDataURL('image/jpeg', q);
+            if (data.length <= DATA_MAX) { resolve({ data, w: Math.min(200, canvas.width) }); return; }
+          }
         }
         side = Math.round(side * 0.8);
       }

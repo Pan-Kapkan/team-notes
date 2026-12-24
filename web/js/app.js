@@ -2,7 +2,7 @@
 import {
   signIn, closeSession, bootstrap, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote, setNoteDeadline, setNoteColor,
   saveFolder, deleteFolder, reorderFolders, setGeneralFolderName, listNoteVersions,
-  listTeam, prefetchTeam, getProfile, updateProfile, savePalettes, listScores, submitScore,
+  listTeam, prefetchTeam, getProfile, updateProfile, savePalettes, saveView, listScores, submitScore,
   ApiError,
 } from './api.js';
 import { renderRich, toggleTodo } from './rich.js';
@@ -43,6 +43,8 @@ const state = {
   editingId: null, // null = new note
   expanded: new Set(), // ids of long notes opened with «Показати повністю»
   view: storedValue(VIEW_KEY, ['list', 'grid'], 'list'),
+  peekView: null, // a colleague's profile: the view its owner uses (see currentView)
+  peekTouched: false,
   sort: storedValue(SORT_KEY, ['', 'deadline', 'color', 'created'], ''), // only changes the view
   busy: false,
 };
@@ -231,6 +233,7 @@ function showHome(home, fresh) {
   refreshedAt = fresh ? Date.now() : 0;
   if (unsaved) refreshLater();
   openOutbox(user.id);
+  shareOwnView();
   setUserBox(user);
   showScreen('home');
   closeEditor();
@@ -351,6 +354,7 @@ function onChangeSaved(sent, result) {
 // The server refused a change for good: show why, then what the server really has.
 function onChangeRejected(refused, err) {
   const { type, payload, keep } = refused;
+  if (type === 'saveView') return; // a server without the action yet: nothing the person needs to know
   if (type === 'saveNote' && keep) {
     if (errorCode(err) === 'NOT_FOUND') {
       // Deleted on another device while it was edited here: the text lives on as a new note.
@@ -445,6 +449,7 @@ function applyHome({ user, notes, folders }) {
   state.myNotes = notes;
   state.folders = folders;
   checkOpenFolder();
+  shareOwnView();
   setUserBox(user);
   renderGreeting();
   if (state.tab === 'my') renderMyNotes();
@@ -1217,6 +1222,8 @@ function renderProfileNotes() {
   const inFolder = notes.filter((n) => (n.folder_id || '') === state.profileFolder);
   const shown = profile.user.me ? sortedForView(inFolder) : inFolder;
   $('profile-bar').querySelector('.sort-btn').hidden = !profile.user.me;
+  syncGridWidth();
+  renderViewTools();
   const grid = isGrid();
   list.classList.toggle('grid', grid);
   const cards = shown.map(renderProfileNote);
@@ -1257,10 +1264,13 @@ async function openProfile(email) {
   $('profile-bar').hidden = true;
   document.body.classList.add('profile-open');
   state.profileFolder = null; // picked when the profile is drawn
+  state.peekView = null;
+  state.peekTouched = false;
   const status = $('profile-status');
 
   const show = (profile) => {
     setStatus(status, '');
+    if (!profile.user.me && !state.peekTouched) state.peekView = ownerView(profile.user);
     state.profile = profile;
     renderProfile(profile);
   };
@@ -1517,6 +1527,8 @@ function renderMyNotes() {
   const notes = displayNotes();
   const form = $('note-editor');
   if (list.contains(form)) $('my-bar').after(form); // keep the open editor out of the rebuild
+  syncGridWidth();
+  renderViewTools();
   const grid = isGrid();
   list.classList.toggle('grid', grid);
   list.classList.toggle('sorted', Boolean(state.sort));
@@ -1592,7 +1604,40 @@ const GRID_GAP = 12; // px: the gap between columns (CSS 0.75rem)
 const phoneQuery = window.matchMedia('(max-width: 640px)');
 
 function isGrid() {
-  return state.view === 'grid' && !phoneQuery.matches;
+  return currentView() === 'grid' && !phoneQuery.matches;
+}
+
+// A colleague's profile opens in the view its owner uses (state.peekView). Switching it there lasts
+// while the profile is open and changes neither the viewer's own view nor the owner's.
+// A server that does not say the owner's view yet (no `view` field): the viewer's own, as before.
+function colleagueProfileOpen() {
+  return state.tab === 'team' && !$('profile-view').hidden && state.profile && !state.profile.user.me;
+}
+
+function currentView() {
+  return colleagueProfileOpen() && state.peekView ? state.peekView : state.view;
+}
+
+function ownerView(user) {
+  if (typeof user.view !== 'string') return null;
+  return user.view === 'grid' ? 'grid' : 'list';
+}
+
+// The own view goes to the server, so colleagues open this profile the same way. Once for a choice
+// made before the server kept it; after that, with every switch.
+function shareOwnView() {
+  const user = state.user;
+  if (!user || typeof user.view !== 'string' || user.view) return;
+  let stored = null;
+  try { stored = localStorage.getItem(VIEW_KEY); } catch (err) { /* private mode */ }
+  if (stored !== 'list' && stored !== 'grid') return;
+  user.view = stored;
+  change('saveView', { view: stored });
+}
+
+// The wider page column for the grid follows the page that is drawn.
+function syncGridWidth() {
+  if (document.body.classList.contains('notes-grid') !== isGrid()) applyViewWidth();
 }
 
 // Grid: equal columns; each note goes to the shortest column, in order, so pinned notes
@@ -1626,9 +1671,21 @@ function relayoutGrid() {
 }
 
 function setView(view) {
+  if (colleagueProfileOpen() && state.peekView) {
+    if (state.peekView === view) return;
+    state.peekView = view;
+    state.peekTouched = true;
+    applyViewWidth();
+    renderShownNotes();
+    return;
+  }
   if (state.view === view) return;
   state.view = view;
   storeValue(VIEW_KEY, view);
+  if (state.user && typeof state.user.view === 'string') {
+    state.user.view = view;
+    change('saveView', { view });
+  }
   applyViewWidth();
   renderShownNotes();
 }
@@ -1656,7 +1713,8 @@ function renderViewTools() {
     sortBtn.title = state.sort ? `${SORTS[state.sort].label}. Натисни ще раз на нього в меню, щоб повернути свій порядок` : 'Сортування';
   });
   document.querySelectorAll('.view-list-btn, .view-grid-btn').forEach((btn) => {
-    const active = btn.classList.contains('view-grid-btn') ? state.view === 'grid' : state.view === 'list';
+    const view = currentView();
+    const active = btn.classList.contains('view-grid-btn') ? view === 'grid' : view === 'list';
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
@@ -2566,6 +2624,7 @@ function bindEvents() {
       moveNote: (p) => moveNote(p.id, p.folder_id),
       reorderNotes: (p) => reorderNotes(p.ids),
       savePalettes,
+      saveView: (p) => saveView(p.view),
       saveFolder,
       deleteFolder: (p) => deleteFolder(p.id),
       reorderFolders: (p) => reorderFolders(p.ids),

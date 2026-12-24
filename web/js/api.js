@@ -217,6 +217,11 @@ export function updateProfile({ name, bio, greeting, avatar }) {
 }
 
 // Own colours mixed in the colour picker: {note: [...], text: [...]}, up to 8 '#rrggbbaa' each.
+/** How the user shows notes now ('list' or 'grid'); colleagues open the profile in the same view. */
+export function saveView(view) {
+  return call('saveView', { view });
+}
+
 export function savePalettes({ note, text }) {
   return call('savePalettes', { note, text });
 }
