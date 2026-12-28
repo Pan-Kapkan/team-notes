@@ -1013,8 +1013,8 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
       return true;
     }
     if (event.data !== ' ') return false;
-    // Only «1. » starts a numbered list; «3. » and other numbers stay text.
-    const m = before.match(/^(#{1,3}|[-*]|1\.|\[[ xX]?\]|>) $/);
+    // Only «1. » (or «1) ») starts a numbered list; «3. » and other numbers stay text.
+    const m = before.match(/^(#{1,3}|[-*]|1[.)]|\[[ xX]?\]|>) $/);
     if (!m) return false;
     const mark = m[1];
     let type = 'p';
