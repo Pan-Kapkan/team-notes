@@ -689,7 +689,17 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
     const type = blk.dataset.type;
     const indent = Number(blk.dataset.indent || 0);
     const prev = blk.previousElementSibling;
-    if (type !== 'p') {
+    if (type === 'ol') {
+      // A numbered item turns back into plain text and keeps its number: «3.» stays as typed text.
+      event.preventDefault();
+      step(() => {
+        const prefix = `${blk.dataset.num || 1}. `;
+        setType(blk, 'p');
+        if (isEmpty(blk)) blk.replaceChildren();
+        blk.prepend(document.createTextNode(prefix));
+        placeCaret(blk, prefix.length);
+      });
+    } else if (type !== 'p') {
       event.preventDefault();
       step(() => setType(blk, 'p'));
     } else if (indent > 0) {
@@ -1003,7 +1013,8 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
       return true;
     }
     if (event.data !== ' ') return false;
-    const m = before.match(/^(#{1,3}|[-*]|\d{1,3}[.)]|\[[ xX]?\]|>) $/);
+    // Only «1. » starts a numbered list; «3. » and other numbers stay text.
+    const m = before.match(/^(#{1,3}|[-*]|1\.|\[[ xX]?\]|>) $/);
     if (!m) return false;
     const mark = m[1];
     let type = 'p';
