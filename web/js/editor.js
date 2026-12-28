@@ -42,6 +42,8 @@ const HEADINGS = ['h1', 'h2', 'h3'];
 
 // The main part of the B ▾ button repeats the last style picked from its menu (kept in the browser).
 const INLINE_KEY = 'tn_inline_fmt';
+// The same for the list button: it repeats the last list kind picked from its menu.
+const LIST_KEY = 'tn_list_fmt';
 
 const MENUS = {
   inline: [
@@ -53,9 +55,9 @@ const MENUS = {
     { label: 'Код', cmd: 'code', ico: 'code' },
   ],
   lists: [
-    { label: 'Нумерований список', mark: '1.', block: 'ol' },
-    { label: 'Маркований список', ico: 'bullet', icoCls: 'ico ico-dot', block: 'ul' },
-    { label: 'Чеклист', ico: 'checkSquare', block: 'todo' },
+    { label: 'Нумерований список', mark: '1.', block: 'ol', main: 'listOl', tip: '1. пробіл' },
+    { label: 'Маркований список', ico: 'bullet', icoCls: 'ico ico-dot', block: 'ul', main: 'list', tip: '- пробіл' },
+    { label: 'Чеклист', ico: 'checkSquare', block: 'todo', main: 'checkSquare', tip: '[] пробіл' },
   ],
   insert: [
     { label: 'Роздільник', hint: '---', cmd: 'hr', ico: 'divider' },
@@ -105,6 +107,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
     b.addEventListener('click', () => {
       if (item.menu) openMenu(item.menu, b);
       else if (item.split === 'inline') runTool(inlineItem);
+      else if (item.split === 'lists') runTool(listItem);
       else runTool(item);
     });
     return b;
@@ -134,6 +137,27 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
     showInline();
   }
 
+  let listItem = MENUS.lists[1];
+  try {
+    listItem = MENUS.lists.find((m) => m.block === localStorage.getItem(LIST_KEY)) || listItem;
+  } catch (err) { /* storage off: bullets */ }
+
+  // Shows the remembered list kind on the main list button.
+  function showList() {
+    const b = buttons.get('list');
+    if (!b) return;
+    b.replaceChildren(icon(listItem.main));
+    const title = `${listItem.label} (${listItem.tip})`;
+    b.title = title;
+    b.setAttribute('aria-label', title);
+  }
+
+  function rememberList(item) {
+    listItem = item;
+    try { localStorage.setItem(LIST_KEY, item.block); } catch (err) { /* ignore */ }
+    showList();
+  }
+
   TOOLBAR.forEach((item) => {
     const b = toolButton(item);
     buttons.set(item.id, b);
@@ -157,6 +181,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
     toolbar.append(group);
   });
   showInline();
+  showList();
 
   // ---------- Menus ----------
 
@@ -283,6 +308,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
         row.addEventListener('click', () => {
           closeMenu();
           if (name === 'inline') rememberInline(item);
+          if (name === 'lists') rememberList(item);
           runTool(item);
         });
         node.append(row);

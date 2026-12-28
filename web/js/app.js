@@ -3,6 +3,7 @@ import {
   signIn, closeSession, bootstrap, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote, setNoteDeadline, setNoteColor,
   saveFolder, deleteFolder, reorderFolders, setGeneralFolderName, listNoteVersions,
   listTeam, prefetchTeam, getProfile, updateProfile, savePalettes, saveView, listScores, submitScore,
+  sendFeedback, listFeedback, setFeedbackStatus, getFeedbackFile, listMarks,
   ApiError,
 } from './api.js';
 import { renderRich, toggleTodo } from './rich.js';
@@ -10,11 +11,12 @@ import { createRichEditor } from './editor.js';
 import { icon } from './icons.js';
 import { openColorPicker, isCustomColor, rgbaOf } from './colorpicker.js';
 import { initMargins, showMargins, hideMargins } from './margins.js';
-import { initBucket, setBucketVisible } from './bucket.js';
+import { initBucket, setBucketVisible, prefetchBoard } from './bucket.js';
 import {
   initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenEmail, getSession, signOut,
 } from './auth.js';
 import { loadCache, saveCacheSoon, clearCache, loadPeople, savePeople, saveMarks, preloadMarks } from './cache.js';
+import { initFeedback, showFeedbackButton } from './feedback.js';
 import { initTeamPhoto, showTeamPhoto, setTeamMembers, teamPhotoStatus, preloadTeamPhoto } from './team-photo.js';
 import { initOutbox, openOutbox, closeOutbox, clearOutbox, enqueue, hasPending } from './outbox.js';
 import { isApiConfigured } from './config.js';
@@ -92,6 +94,7 @@ function updateBucket() {
   const teamList = state.screen === 'home' && state.tab === 'team' && !state.profileEmail;
   setBucketVisible(state.screen === 'home' && !teamList);
   showTeamPhoto(teamList);
+  showFeedbackButton(teamList); // «?» in the bottom right corner of «Команда»
 }
 
 // A thin line running under the top bar while the page waits for the server
@@ -628,7 +631,7 @@ function renderMyNote(note) {
   const card = el('article', `card note${note.pinned ? ' pinned' : ''}`);
   paintNoteBg(card, note.color);
   const head = el('div', 'note-head');
-  head.append(el('h3', 'note-title', note.title || 'Без назви'));
+  head.append(noteTitle(note.title));
 
   const tools = el('div', 'note-tools');
   const isPublic = note.visibility === 'public';
@@ -656,12 +659,29 @@ function renderMyNote(note) {
   return row;
 }
 
+// The title of a note card. Words move to the next line whole (beside the buttons too); only a word
+// too long for any card (e.g. an address) gets break chances (<wbr>) every 12 characters.
+function noteTitle(title) {
+  const h = el('h3', 'note-title');
+  (title || 'Без назви').split(/(\s+)/).forEach((part) => {
+    if (part.length <= 20 || /\s/.test(part)) {
+      h.append(part);
+      return;
+    }
+    for (let i = 0; i < part.length; i += 12) {
+      if (i) h.append(document.createElement('wbr'));
+      h.append(part.slice(i, i + 12));
+    }
+  });
+  return h;
+}
+
 // Notes on a profile page: always public, author is the profile owner.
 function renderProfileNote(note) {
   const card = el('article', 'card note');
   paintNoteBg(card, note.color);
   const head = el('div', 'note-head');
-  head.append(el('h3', 'note-title', note.title || 'Без назви'));
+  head.append(noteTitle(note.title));
   // The deadline, as on own notes, but only to look at.
   if (note.deadline && parseDay(note.deadline)) {
     const tools = el('div', 'note-tools');
@@ -1165,19 +1185,47 @@ async function loadTeam() {
 
 // ---------- «Команда» and profiles ahead of time ----------
 
-// Once the own notes are on the screen (and their refresh is done, so it is not slowed down),
-// the team photo, the team, the colleagues' avatars, profiles and margin marks load in the
-// background in one request, so «Команда» and every profile open at once. Each is refreshed
-// again when it is opened.
+// Background loading, one step at a time, once the own notes are on the screen and refreshed:
+//   1) the team photo and the margins of «Команда»;
+//   2) the team, the colleagues' avatars, profiles and margins (prefetchTeam, one request);
+//   3) the records of the bucket game.
+// So «Команда», every profile and the game open at once; each is refreshed again when opened.
+// Work with notes comes first: before each step the queue waits while a note is open, a menu or
+// the calendar is open, a note is dragged, or changes are still on their way to the server.
 let prefetchedFor = '';
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 function prefetchPeopleSoon() {
   const userId = state.user.id;
   if (prefetchedFor === userId) return;
   prefetchedFor = userId;
+  runBackground(userId);
+}
+
+// Resolves true when nothing with the notes is going on, false when the person changed.
+async function notesIdle(userId) {
+  for (;;) {
+    if (refreshing) await refreshing.catch(() => {});
+    if (!state.user || state.user.id !== userId) return false;
+    if (state.screen === 'home' && canRedraw() && !hasPending() && !orderTimer && !refreshing) return true;
+    await pause(800);
+  }
+}
+
+async function runBackground(userId) {
+  await pause(300);
+  if (!(await notesIdle(userId))) return;
   preloadTeamPhoto();
-  // At the same time as the refresh of the own notes: the server answers both at once.
-  setTimeout(() => prefetchPeople(userId), 300);
+  try {
+    const marks = await listMarks('team');
+    if (state.user && state.user.id === userId && Array.isArray(marks)) saveMarks(userId, 'team', marks);
+  } catch (err) {
+    if (handleSessionError(err)) return;
+  }
+  if (!(await notesIdle(userId))) return;
+  if (!(await prefetchPeople(userId))) return;
+  if (!(await notesIdle(userId))) return;
+  prefetchBoard();
 }
 
 async function prefetchPeople(userId) {
@@ -1185,11 +1233,12 @@ async function prefetchPeople(userId) {
   try {
     data = await prefetchTeam();
   } catch (err) {
-    handleSessionError(err);
+    if (handleSessionError(err)) return false;
     if (prefetchedFor === userId) prefetchedFor = ''; // try again with the next start of the page
-    return;
+    return true; // the next steps still go
   }
-  if (!state.user || state.user.id !== userId || !Array.isArray(data?.team) || !Array.isArray(data.people)) return;
+  if (!state.user || state.user.id !== userId) return false;
+  if (!Array.isArray(data?.team) || !Array.isArray(data.people)) return true;
   const changed = JSON.stringify(data.team) !== JSON.stringify(state.team);
   state.team = data.team;
   savePeople(userId, 'team', data.team);
@@ -1208,6 +1257,7 @@ async function prefetchPeople(userId) {
     saveMarks(userId, id, marks);
   });
   if (Array.isArray(data.team_marks)) saveMarks(userId, 'team', data.team_marks);
+  return true;
 }
 
 // The own profile is built from the own notes, already on this device: only the public ones,
@@ -2699,6 +2749,12 @@ function bindEvents() {
   initBucket({
     listScores, submitScore, onSessionError: handleSessionError, errorText,
     viewerId: () => (state.user ? state.user.id : ''),
+  });
+  initFeedback({
+    api: { sendFeedback, listFeedback, setFeedbackStatus, getFeedbackFile },
+    isAdmin: () => Boolean(state.user && state.user.role === 'admin'),
+    onSessionError: handleSessionError,
+    errorText,
   });
   initMargins({
     viewerId: () => (state.user ? state.user.id : ''),

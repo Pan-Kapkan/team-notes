@@ -252,8 +252,8 @@ body {
 .note-list { display: flex; flex-direction: column; gap: 0.75rem; }
 .note { padding: 1rem 1.25rem; }
 
-.note-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
-.note-title { margin: 0; font-size: calc(1rem * 15.6 / 14.4); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; } /* 15.6 px on screen (lists are zoomed to 0.9) */
+.note-head { display: flow-root; }
+.note-title { margin: 0; font-size: calc(1rem * 15.6 / 14.4); font-weight: 600; line-height: 1.3; overflow-wrap: normal; } /* 15.6 px on screen (lists are zoomed to 0.9) */
 .note-meta { margin: 0.2rem 0 0.5rem; }
 
 .note-body {
@@ -589,10 +589,11 @@ img.avatar { object-fit: cover; background: var(--border); }
 .rich-editor .blk[data-type="hr"] { cursor: default; }
 
 /* Note card: buttons in the corner, ⋮⋮ handle outside the card */
-.note-head { align-items: flex-start; }
-.note-head .note-title { flex: 1; min-width: 0; }
-/* Always in the top right corner, whatever the title's length */
-.note-tools { order: 2; display: flex; align-items: center; gap: 0.05rem; margin: -0.35rem -0.5rem 0 0; flex-shrink: 0; }
+.note-head { display: flow-root; }
+/* Always in the top right corner, whatever the title's length. Floated (first in the markup), so a
+   long title fills the line left of the buttons and then goes on under them, full width; words
+   move to the next line whole and are split only when one is wider than the card. */
+.note-tools { float: right; display: flex; align-items: center; gap: 0.05rem; margin: -0.35rem -0.5rem 0 0.5rem; }
 .note-btn, .pin-btn {
   flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
   width: 2rem; height: 2rem; padding: 0;
@@ -1047,9 +1048,9 @@ body.notes-grid[data-tab="my"] main.container { max-width: 1008px; }
 .grid-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 .note-list.grid .note { padding: 0.85rem 0.9rem; }
 /* The title starts at the top, level with the buttons, and wraps before them */
-.note-list.grid .note-tools { margin: -0.4rem -0.45rem 0 0; } /* ⋮ as far from the right edge as from the top */
+.note-list.grid .note-tools { margin: -0.4rem -0.45rem 0 0.4rem; } /* ⋮ as far from the right edge as from the top */
 /* The middle of the title's first line is level with the middle of the buttons (2rem high, raised by 0.4rem) */
-.note-list.grid .note-title { hyphens: auto; margin-top: calc(-0.4rem + (2rem - 1.5em) / 2); line-height: 1.5; }
+.note-list.grid .note-title { margin-top: calc(-0.4rem + (2rem - 1.5em) / 2); line-height: 1.5; }
 .note-list.grid .note-body.collapsed { max-height: 14em; }
 
 /* Own colours: note background laid over the card, swatches, the colour wheel */
@@ -1191,3 +1192,59 @@ body.team-photo-open #site-footer { display: none; }
 @keyframes skeleton-blink { 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) { .skeleton-lines i { animation: none; } }
 .skeleton-text { position: relative; max-width: 400px; margin: 0; padding: 12px 18px; border-radius: 10px; background: var(--card); text-align: center; font-size: calc(15px / 0.9); line-height: 1.5; overflow-wrap: anywhere; }
+
+/* Feedback: «?» in the bottom right corner of «Команда», mirroring the «+» on the left */
+.feedback-btn {
+  position: fixed; right: 22px; bottom: 18px; z-index: 26; width: 56px; height: 56px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: none; color: var(--muted); cursor: pointer; transition: transform 0.15s, color 0.15s;
+  font-family: inherit; font-size: 2.2rem; font-weight: 500; line-height: 1;
+}
+.feedback-btn[hidden] { display: none; }
+.feedback-btn:hover, .feedback-btn[aria-expanded="true"] { transform: translateY(-2px) scale(1.05); color: var(--text); }
+.feedback-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.feedback-dialog { width: min(560px, calc(100vw - 1.5rem)); }
+.feedback-dialog.feedback-admin { width: min(760px, calc(100vw - 1.5rem)); }
+.feedback-invite { font-size: 1.05rem; line-height: 1.45; font-weight: 600; }
+.feedback-editor { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.feedback-editor .rich-toolbar { display: none; }
+.feedback-editor .rich-editor { min-height: 9rem; max-height: 45vh; }
+.feedback-editor:focus-within { outline: 2px solid var(--accent); outline-offset: -1px; }
+.feedback-files { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.75rem; }
+.feedback-attach { display: inline-flex; align-items: center; gap: 0.4rem; }
+.feedback-attach .ico, .feedback-chip .ico { width: 1.05em; height: 1.05em; }
+.feedback-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.feedback-chip {
+  display: inline-flex; align-items: center; gap: 0.4rem; max-width: 100%; padding: 0.2rem 0.3rem 0.2rem 0.6rem;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--subtle); color: var(--text); font: inherit; font-size: 0.85rem;
+}
+.feedback-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16rem; }
+.feedback-chip-size { color: var(--muted); white-space: nowrap; }
+.feedback-chip-remove {
+  display: inline-flex; align-items: center; justify-content: center; width: 1.4rem; height: 1.4rem; padding: 0;
+  border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer;
+}
+.feedback-chip-remove:hover { background: var(--hover); color: var(--text); }
+button.feedback-file { cursor: pointer; padding-right: 0.6rem; }
+button.feedback-file:hover { background: var(--hover); }
+button.feedback-file.loading { opacity: 0.6; cursor: progress; }
+.feedback-tabs { margin-bottom: 0.5rem; }
+.feedback-list { display: flex; flex-direction: column; gap: 0.6rem; max-height: 60vh; overflow-y: auto; padding: 0.1rem; }
+.feedback-loading { position: relative; height: 3px; overflow: hidden; border-radius: 2px; margin: 0.5rem 0; }
+.feedback-loading::after { content: ""; position: absolute; top: 0; left: -35%; width: 35%; height: 100%; background: var(--accent); animation: line-run 1.1s linear infinite; }
+.feedback-item { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); padding: 0.7rem 0.85rem; }
+.feedback-head { display: flex; align-items: center; gap: 0.6rem; }
+.feedback-author { font-weight: 600; }
+.feedback-author.anon { color: var(--muted); font-style: italic; }
+.feedback-date { color: var(--muted); font-size: 0.85rem; }
+.feedback-tools { margin-left: auto; display: inline-flex; gap: 0.25rem; }
+.feedback-mark {
+  display: inline-flex; align-items: center; justify-content: center; width: 2rem; height: 2rem; padding: 0;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--muted); cursor: pointer;
+}
+.feedback-mark .ico { width: 1.1rem; height: 1.1rem; stroke-width: 2.2; }
+.feedback-mark.done:hover, .feedback-mark.done.on { color: #fff; background: #16a34a; border-color: #16a34a; }
+.feedback-mark.rejected:hover, .feedback-mark.rejected.on { color: #fff; background: var(--error); border-color: var(--error); }
+.feedback-body { margin-top: 0.45rem; overflow-wrap: anywhere; }
+.feedback-item .feedback-chips { margin-top: 0.55rem; }
+@media (max-width: 480px) { .feedback-chip-name { max-width: 10rem; } }
