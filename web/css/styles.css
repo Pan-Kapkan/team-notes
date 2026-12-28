@@ -599,7 +599,8 @@ img.avatar { object-fit: cover; background: var(--border); }
 /* Always in the top right corner, whatever the title's length. Floated (first in the markup), so a
    long title fills the line left of the buttons and then goes on under them, full width; words
    move to the next line whole and are split only when one is wider than the card. */
-.note-tools { float: right; display: flex; align-items: center; gap: 0.05rem; margin: -0.35rem -0.5rem 0 0.5rem; }
+.note-tools { float: right; display: flex; align-items: center; gap: 0.05rem; margin: -0.35rem -0.5rem -0.3rem 0.5rem; }
+/* (the negative bottom margin ends the float with the title's first line, so only that line is narrow) */
 .note-btn, .pin-btn {
   flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
   width: 2rem; height: 2rem; padding: 0;
@@ -1054,7 +1055,7 @@ body.notes-grid[data-tab="my"] main.container { max-width: 1008px; }
 .grid-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 .note-list.grid .note { padding: 0.85rem 0.9rem; }
 /* The title starts at the top, level with the buttons, and wraps before them */
-.note-list.grid .note-tools { margin: -0.4rem -0.45rem 0 0.4rem; } /* ⋮ as far from the right edge as from the top */
+.note-list.grid .note-tools { margin: -0.4rem -0.45rem -0.25rem 0.4rem; } /* ⋮ as far from the right edge as from the top */
 /* The middle of the title's first line is level with the middle of the buttons (2rem high, raised by 0.4rem) */
 .note-list.grid .note-title { margin-top: calc(-0.4rem + (2rem - 1.5em) / 2); line-height: 1.5; }
 .note-list.grid .note-body.collapsed { max-height: 14em; }
