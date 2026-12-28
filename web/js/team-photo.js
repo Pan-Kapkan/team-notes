@@ -1,4 +1,4 @@
-// «Команда»: the team photo on a black stage under the top bar. Every member with a character
+// «Команда»: the team photo on a stage under the top bar. Every member with a character
 // (the server's `character`) has an invisible area over that character. Hovering it shows, after
 // 0.3 s and right of the pointer, the member's card (avatar, name, bio); it stays where it
 // appeared and goes when the pointer leaves. A click opens the member's profile. The photo itself
@@ -10,7 +10,8 @@ import { OUTLINES } from './team-outlines.js';
 
 const SHOW_DELAY = 300; // ms
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const PHOTO = new URL('../img/team.webp', import.meta.url).href;
+// The photo itself is the background of .team-photo (styles.css): one file per theme.
+const photoUrl = () => new URL(document.documentElement.dataset.theme === 'dark' ? '../img/team.webp' : '../img/team-light.webp', import.meta.url).href;
 
 let parts = null; // { stage, photo, hits, card, status }
 let opts = { avatar: null, hrefOf: null };
@@ -43,9 +44,8 @@ export function initTeamPhoto(container, options) {
   stage.hidden = true;
   const wrap = el('div', 'team-photo-wrap');
   const photo = svg('svg', { class: 'team-photo', viewBox: '0 0 1920 1080', role: 'group', 'aria-label': 'Фото команди' });
-  const image = svg('image', { href: PHOTO, width: 1920, height: 1080 });
   const hits = svg('g');
-  photo.append(image, hits);
+  photo.append(hits);
   const card = el('div', 'team-person');
   card.hidden = true;
   const status = el('p', 'status team-status');
@@ -64,7 +64,7 @@ export function initTeamPhoto(container, options) {
 export function preloadTeamPhoto() {
   const img = new Image();
   img.decoding = 'async';
-  img.src = PHOTO;
+  img.src = photoUrl();
 }
 
 export function showTeamPhoto(visible) {
