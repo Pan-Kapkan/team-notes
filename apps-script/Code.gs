@@ -48,7 +48,11 @@ function getActions_() {
     deleteMark: actionDeleteMark_,
     restoreMark: actionRestoreMark_,
     listScores: actionListScores_,
-    submitScore: actionSubmitScore_
+    submitScore: actionSubmitScore_,
+    sendFeedback: actionSendFeedback_,
+    listFeedback: actionListFeedback_,
+    setFeedbackStatus: actionSetFeedbackStatus_,
+    getFeedbackFile: actionGetFeedbackFile_
   };
 }
 

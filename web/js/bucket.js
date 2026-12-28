@@ -875,6 +875,19 @@ function gamePointer(event) {
   move(event.clientX - r.left < r.width / 2 ? -1 : 1);
 }
 
+// The records ahead of time, in the background (after everything else has loaded), so the game
+// opens with the current ones at once. Quiet: a failure only leaves the old copy.
+export async function prefetchBoard() {
+  if (game) return; // the game is open: it loads the records itself
+  try {
+    const board = await hooks.listScores(GAME);
+    if (game || !board) return;
+    writeJson(BOARD_KEY, { viewer: viewer(), board: { top: board.top || [], best: board.best || 0 } });
+  } catch (err) {
+    hooks.onSessionError(err);
+  }
+}
+
 async function loadBoard() {
   const g = game;
   const kept = readJson(BOARD_KEY);

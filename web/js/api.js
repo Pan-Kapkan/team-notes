@@ -275,3 +275,26 @@ export function listScores(game) {
 export function submitScore(game, score) {
   return call('submitScore', { game, score: Math.max(0, Math.floor(score)) });
 }
+
+// ---------- Feedback («?» on «Команда») ----------
+// Anyone sends; only admins list, change the status and open files (checked by the server).
+// files: [{ name, type, data }] — data URLs, up to 3 files of 3 MB. anonymous: no author is stored.
+
+export function sendFeedback({ body, anonymous, files }) {
+  return call('sendFeedback', { body, anonymous: Boolean(anonymous), files: files || [] });
+}
+
+// [{ id, body, anonymous, author_name, status: 'new' | 'done' | 'rejected', files: [{ id, name, type, size }],
+//    created_at, updated_at }], newest first.
+export function listFeedback() {
+  return call('listFeedback');
+}
+
+export function setFeedbackStatus(id, status) {
+  return call('setFeedbackStatus', { id, status });
+}
+
+// { id, name, type, data } — the file as a data URL.
+export function getFeedbackFile(id) {
+  return call('getFeedbackFile', { id });
+}

@@ -16,6 +16,8 @@ var SCHEMA = {
   MarkParts: ['mark_id', 'part', 'data'],
   Messages: ['id', 'from_email', 'to_email', 'body', 'created_at', 'read_at'],
   Scores: ['game', 'email', 'score', 'created_at'],
+  Feedback: ['id', 'author_email', 'author_name', 'anonymous', 'body', 'files', 'status', 'created_at', 'updated_at'],
+  FeedbackFiles: ['file_id', 'feedback_id', 'part', 'data'],
   Sessions: ['token_hash', 'email', 'name', 'picture', 'created_at', 'last_used_at', 'expires_at']
 };
 
