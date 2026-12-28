@@ -1160,7 +1160,7 @@ body.team-photo-open .mark-text:not(.framed) .mark-note { color: #e6e8ec; }
 .team-photo a path { fill: transparent; pointer-events: all; }
 .team-status { position: absolute; top: 0.75rem; left: 1rem; margin: 0; }
 /* The card next to the pointer: the same card as the team list had */
-.team-person { color: var(--text); position: fixed; z-index: 40; width: max-content; min-width: 210px; max-width: calc(100vw - 16px); box-sizing: border-box; margin: 0; padding: 0.35rem 0.9rem 0.35rem 0.4rem; gap: 0.6rem; font-size: 0.9rem; pointer-events: none; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
+.team-person { color: var(--text); position: fixed; z-index: 40; width: max-content; min-width: 0; max-width: calc(100vw - 16px); box-sizing: border-box; margin: 0; padding: 0.35rem 0.6rem; gap: 0.6rem; font-size: 0.9rem; pointer-events: none; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); }
 .team-person .member-meta { margin: 0; }
 .team-person .avatar { width: 34px; height: 34px; font-size: 0.8rem; }
 /* Sizes on screen: name 16 px, badge 15 px. A long name (with the badge) widens the card. */
