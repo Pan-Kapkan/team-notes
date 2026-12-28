@@ -44,7 +44,8 @@ function btn(className, text, title) {
 
 export function initFeedback(options) {
   hooks = options;
-  button = btn('feedback-btn', '?', 'Фідбек');
+  button = btn('feedback-btn', '', 'Фідбек');
+  button.append(icon('help')); // a line icon, like the «+» on the left
   button.hidden = true;
   button.setAttribute('aria-haspopup', 'dialog');
   button.addEventListener('click', openFeedback);
@@ -97,6 +98,8 @@ function buildForm() {
     dialog.replaceChildren(formNode);
     return;
   }
+  // Admins come here from the list («+ Нове звернення»): cancel and send lead back to it.
+  const done = () => { if (hooks.isAdmin()) buildList(); else dialog.close(); };
   const form = el('form', 'dialog-form feedback-form');
   form.noValidate = true;
   form.append(el('h2', 'feedback-invite', INVITE));
@@ -135,7 +138,7 @@ function buildForm() {
   const send = el('button', 'btn', 'Надіслати');
   send.type = 'submit';
   const cancel = btn('btn btn-ghost', 'Скасувати');
-  cancel.addEventListener('click', () => { if (!busy) dialog.close(); });
+  cancel.addEventListener('click', () => { if (!busy) done(); });
   actions.append(send, cancel);
   form.append(actions);
 
@@ -194,7 +197,8 @@ function buildForm() {
       files = [];
       renderChips();
       setStatus('');
-      showThanks();
+      if (hooks.isAdmin()) buildList(); // the new request is at the top of «Нові»
+      else showThanks();
     } catch (err) {
       busy = false;
       send.disabled = false;
@@ -235,7 +239,15 @@ function showThanks() {
 function buildList() {
   dialog.classList.add('feedback-admin');
   const box = el('div', 'dialog-form');
-  box.append(el('h2', '', 'Фідбек'));
+  const top = el('div', 'feedback-top');
+  const add = btn('btn btn-small feedback-new', '+ Нове звернення', 'Написати нове звернення');
+  add.addEventListener('click', () => {
+    tab = 'new';
+    buildForm();
+    if (editor) editor.focus();
+  });
+  top.append(el('h2', '', 'Фідбек'), add);
+  box.append(top);
   const tabs = el('div', 'tabs feedback-tabs');
   tabs.setAttribute('role', 'tablist');
   const status = el('p', 'status');
