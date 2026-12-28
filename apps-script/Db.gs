@@ -8,7 +8,7 @@ var SCHEMA = {
     'greeting_hidden', 'palettes', 'gender', 'view'],
   Characters: ['photo', 'name', 'nick', 'email'],
   Notes: ['id', 'author_email', 'title', 'body', 'visibility', 'created_at', 'updated_at', 'deleted',
-    'pinned', 'sort_order', 'folder_id', 'deadline', 'color'],
+    'pinned', 'sort_order', 'folder_id', 'deadline', 'color', 'deadline_start'],
   Folders: ['id', 'author_email', 'name', 'created_at', 'updated_at', 'deleted', 'sort_order'],
   NoteVersions: ['id', 'note_id', 'author_email', 'title', 'body', 'created_at'],
   ProfileMarks: ['id', 'profile_email', 'author_email', 'anonymous', 'kind', 'data', 'side', 'x', 'y', 'w',

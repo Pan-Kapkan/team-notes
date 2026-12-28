@@ -227,7 +227,8 @@ function actionGetProfile_(user, payload) {
       body: cellText_(row.body),
       color: noteColor_(row.color),
       pinned: isTrue_(row.pinned),
-      deadline: isValidDay_(cellText_(row.deadline)) ? cellText_(row.deadline) : '',
+      deadline: deadlineText_(row.deadline),
+      deadline_start: deadlineStart_(row),
       folder_id: folderId,
       created_at: cellText_(row.created_at),
       updated_at: cellText_(row.updated_at)
@@ -426,7 +427,8 @@ function actionPrefetchTeam_(user) {
         marks: actionListMarks_(user, { id: member.id })
       };
     });
-  return { team: team, people: people };
+  // The margins of «Команда» too, so they show at once when the team photo opens.
+  return { team: team, people: people, team_marks: actionListMarks_(user, { id: TEAM_BOARD_ }) };
 }
 
 // The nicks of the men in the team when the column `gender` appeared (Олег, 2026-12-24). Used once,

@@ -22,9 +22,21 @@ var MARK_WIDTH_MIN = 40;
 var MARK_WIDTH_MAX = 600;
 var MARKS_PER_PROFILE_MAX = 300;
 
-/** Action `listMarks`: marks on an active member's profile ({id} or {email}), bottom first. */
+// The margins of «Команда» (around the team photo): one shared board, kept in ProfileMarks with
+// profile_email 'team' (not an email, so it never matches a person). It has no owner: only
+// the authors move, edit and delete their marks there.
+var TEAM_BOARD_ = 'team';
+
+/** The board a mark lives on: an active member ({id} or {email}) or «Команда» ({id: 'team'}). */
+function markBoard_(payload) {
+  if (payload && payload.id === TEAM_BOARD_) return { email: TEAM_BOARD_ };
+  return findMemberByKey_(payload);
+}
+
+/** Action `listMarks`: marks on an active member's profile ({id} or {email}) or on «Команда»
+ * ({id: 'team'}), bottom first. */
 function actionListMarks_(user, payload) {
-  var member = findMemberByKey_(payload);
+  var member = markBoard_(payload);
   var names = userNames_();
   return readRowsIfAny_('ProfileMarks')
     .filter(function (row) {
@@ -72,7 +84,7 @@ function actionSaveMark_(user, payload) {
     }
 
     var profileKey = typeof payload.profile === 'string' ? payload.profile.trim() : '';
-    var member = findMemberByKey_(profileKey.indexOf('@') === -1 ? { id: profileKey } : { email: profileKey });
+    var member = markBoard_(profileKey.indexOf('@') === -1 ? { id: profileKey } : { email: profileKey });
     if (member.email === user.email) anonymous = false; // own margins: always signed
     var newKind = typeof payload.kind === 'string' ? payload.kind : '';
     if (MARK_KINDS.indexOf(newKind) === -1) throw apiError_('VALIDATION', 'Unknown mark kind');
