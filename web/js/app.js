@@ -663,7 +663,9 @@ function renderMyNote(note) {
 // too long for any card (e.g. an address) gets break chances (<wbr>) every 12 characters.
 function noteTitle(title) {
   const h = el('h3', 'note-title');
-  (title || 'Без назви').split(/(\s+)/).forEach((part) => {
+  // A word with a hyphen («відео-курси») may break after it, as the browser does by itself.
+  (title || 'Без назви').split(/(\s+|(?<=-))/).forEach((part) => {
+    if (!part) return;
     if (part.length <= 20 || /\s/.test(part)) {
       h.append(part);
       return;
