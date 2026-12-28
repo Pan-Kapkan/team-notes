@@ -51,7 +51,9 @@ export function initTeamPhoto(container, options) {
   const status = el('p', 'status team-status');
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
-  wrap.append(photo, card);
+  const frame = el('div', 'team-photo-frame');
+  frame.append(photo, el('div', 'team-photo-fade'));
+  wrap.append(frame, card);
   stage.append(status, wrap);
   container.append(stage);
   parts = { stage, photo, hits, card, status };
