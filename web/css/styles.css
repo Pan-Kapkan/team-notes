@@ -1181,6 +1181,8 @@ body.team-photo-open .mark-text:not(.framed) .mark-note { color: #e6e8ec; }
 
 /* A profile with hidden notes only: the outline of a note and a line about it (15 px on screen) */
 .writing-skeleton { position: relative; min-height: 210px; display: flex; align-items: center; justify-content: center; padding: 20px; box-sizing: border-box; }
+/* In the grid the outline keeps its list size (a list card, 732 visible px) and stands in the middle */
+.note-list.grid > .writing-skeleton { flex: 0 0 auto; width: min(100%, calc(732px / var(--fs-text))); margin: 0 auto; }
 .skeleton-lines { position: absolute; inset: 20px; display: flex; flex-direction: column; justify-content: space-between; }
 .skeleton-lines i { display: block; height: 12px; border-radius: 6px; background: var(--border); animation: skeleton-blink 1.8s ease-in-out infinite; }
 .skeleton-lines i:first-child { height: 16px; }
