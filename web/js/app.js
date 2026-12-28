@@ -1617,9 +1617,9 @@ function renderMyNotes() {
 // Sorting only changes what is shown: the own order (sort_order) is kept, so turning
 // the sorting off brings it back. Pinned notes stay on top either way.
 const SORTS = {
-  deadline: { label: 'За дедлайном', item: 'Дедлайн' },
-  color: { label: 'За кольором', item: 'Колір' },
-  created: { label: 'За датою запису', item: 'Дата запису' },
+  deadline: { label: 'За дедлайном', item: 'За дедлайном' },
+  color: { label: 'За кольором', item: 'За кольором' },
+  created: { label: 'За датою запису', item: 'За датою запису' },
 };
 
 function colorRank(color) {
@@ -1827,7 +1827,7 @@ function toggleSortMenu(event) {
   sortAnchor = anchor;
   const node = el('div', 'tb-menu sort-menu');
   node.setAttribute('role', 'menu');
-  node.append(el('p', 'sort-head muted', 'Сортувати за:'));
+  node.append(el('p', 'sort-head muted', 'Сортувати:'));
   Object.entries(SORTS).forEach(([key, info]) => {
     const item = el('button', `tb-menu-item${state.sort === key ? ' active' : ''}`);
     item.type = 'button';
