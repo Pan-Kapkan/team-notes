@@ -35,6 +35,8 @@ function parseLine(line) {
   if ((m = rest.match(/^[-*](?: (.*))?$/))) return block('ul', m[1] || '');
   if ((m = rest.match(/^\d{1,9}[.)](?: (.*))?$/))) return block('ol', m[1] || '');
   if ((m = rest.match(/^>(?: (.*))?$/))) return block('quote', m[1] || '');
+  // «\3. text»: a paragraph that starts with a number (escaped when saved); digits are not inline escapes.
+  if (/^\\\d{1,9}[.)](?: |$)/.test(rest)) return block('p', rest.slice(1));
   return block('p', rest);
 }
 
