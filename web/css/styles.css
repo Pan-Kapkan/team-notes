@@ -425,7 +425,9 @@ img.avatar { object-fit: cover; background: var(--border); }
 }
 
 /* Rich note text: shared by the note view and the editor */
-.rich { line-height: 1.55; overflow-wrap: anywhere; }
+/* --mark-mid: the middle of the lowercase letters of the first line (Montserrat, line-height 1.55);
+   bullets and checkboxes are centred on it, so they stand level with the text */
+.rich { line-height: 1.55; overflow-wrap: anywhere; --mark-mid: 0.86em; }
 .rich .blk { position: relative; white-space: pre-wrap; min-height: 1.55em; }
 .rich .blk[hidden] { display: none; }
 .rich .blk[data-indent="1"] { margin-left: 1.5em; }
@@ -439,7 +441,7 @@ img.avatar { object-fit: cover; background: var(--border); }
 .rich > .blk:first-child { margin-top: 0; }
 .rich .blk[data-type="ul"], .rich .blk[data-type="ol"] { padding-left: 1.5em; }
 .rich .blk[data-type="ul"]::before {
-  content: ""; position: absolute; left: 0.4em; top: 0.775em; width: 0.4em; height: 0.4em; margin-top: -0.2em;
+  content: ""; position: absolute; left: 0.4em; top: var(--mark-mid); width: 0.4em; height: 0.4em; margin-top: -0.2em;
   border-radius: 50%; background: currentColor; opacity: 0.75;
 }
 .rich .blk[data-type="ol"]::before {
@@ -460,9 +462,13 @@ img.avatar { object-fit: cover; background: var(--border); }
 /* Checklists */
 .rich .blk[data-type="todo"] { padding-left: 1.6em; }
 .rich .todo-box {
-  position: absolute; left: 0.1em; top: 0.2em; width: 1.05em; height: 1.05em; margin: 0;
-  accent-color: var(--accent); cursor: pointer;
+  position: absolute; left: 0.1em; top: var(--mark-mid); transform: translateY(-50%); width: 0.95em; height: 0.95em; margin: 0;
+  /* Drawn like the box in the editor (a native checkbox sits higher than its box and differs between systems) */
+  appearance: none; -webkit-appearance: none; border: 1.5px solid var(--icon); border-radius: 3px; background: var(--input-bg);
+  cursor: pointer;
 }
+.rich .todo-box:checked { background: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--input-bg); }
+.rich .todo-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .rich .todo-box:disabled { cursor: default; }
 .rich .blk[data-type="todo"][data-checked="true"] .blk-text,
 .rich-editor .blk[data-type="todo"][data-checked="true"] { color: var(--muted); text-decoration: line-through; }
@@ -579,7 +585,7 @@ img.avatar { object-fit: cover; background: var(--border); }
 }
 .rich-editor[contenteditable="false"] { opacity: 0.6; }
 .rich-editor .blk[data-type="todo"]::before {
-  content: ""; position: absolute; left: 0.1em; top: 0.25em; width: 0.95em; height: 0.95em;
+  content: ""; position: absolute; left: 0.1em; top: var(--mark-mid); transform: translateY(-50%); width: 0.95em; height: 0.95em;
   border: 1.5px solid var(--icon); border-radius: 3px; background: var(--input-bg); cursor: pointer;
 }
 .rich-editor .blk[data-type="todo"][data-checked="true"]::before {
