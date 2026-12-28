@@ -123,7 +123,6 @@ function show(member, at) {
     head.append(el('p', 'member-name', member.name));
     if (member.me) head.append(el('span', 'team-person-me', 'Так-так, це ти)'));
     text.append(head);
-    if (member.bio) text.append(el('p', 'member-meta muted team-person-bio', member.bio));
     if (!at) {
       const open = el('a', 'btn btn-small', 'Відкрити профіль');
       open.href = opts.hrefOf(member);

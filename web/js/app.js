@@ -14,7 +14,7 @@ import { initBucket, setBucketVisible } from './bucket.js';
 import {
   initAuth, renderSignInButton, promptOneTap, getIdToken, getTokenEmail, getSession, signOut,
 } from './auth.js';
-import { loadCache, saveCacheSoon, clearCache, loadPeople, savePeople, saveMarks } from './cache.js';
+import { loadCache, saveCacheSoon, clearCache, loadPeople, savePeople, saveMarks, preloadMarks } from './cache.js';
 import { initTeamPhoto, showTeamPhoto, setTeamMembers, teamPhotoStatus, preloadTeamPhoto } from './team-photo.js';
 import { initOutbox, openOutbox, closeOutbox, clearOutbox, enqueue, hasPending } from './outbox.js';
 import { isApiConfigured } from './config.js';
@@ -226,6 +226,7 @@ function showHome(home, fresh) {
   state.user = user;
   state.myNotes = notes;
   state.folders = folders;
+  preloadMarks(user.id); // margins kept on this device, into memory
   // Colleagues seen before on this device: shown at once, refreshed when opened.
   state.team = loadPeople(user.id, 'team') || null;
   state.profiles.clear();
@@ -544,8 +545,14 @@ function selectTab(name, email = null) {
   if (name === 'my' && state.user) showMargins({ ...state.user, me: true });
   if (name === 'my') loadMyNotes();
   else if (state.profileEmail) openProfile(state.profileEmail);
-  else showTeamList();
+  else {
+    showTeamList();
+    showMargins(TEAM_BOARD); // «Команда» has margins too, around the team photo
+  }
 }
+
+// The margins of «Команда»: one board for the whole team, without an owner.
+const TEAM_BOARD = { id: 'team', name: 'Команда', me: false, board: true };
 
 // ---------- Rendering ----------
 
@@ -659,7 +666,7 @@ function renderProfileNote(note) {
   if (note.deadline && parseDay(note.deadline)) {
     const tools = el('div', 'note-tools');
     const wrap = el('div', 'deadline');
-    wrap.append(deadlineBadge(note.deadline, 'span'));
+    wrap.append(deadlineBadge(note.deadline, 'span', note.deadline_start));
     tools.append(wrap);
     head.prepend(tools);
   }
@@ -694,11 +701,29 @@ function deadlineLabel(key) {
   return fmt.format(date).replace(/\.$/, '');
 }
 
-// The date of a deadline: yellow today, red when passed, blue ahead.
-function deadlineBadge(key, tag) {
+// The first day of a period «from – to» ('' = the deadline is one day).
+function deadlineStart(note) {
+  const start = note.deadline_start || '';
+  return parseDay(start) && note.deadline && start < note.deadline ? start : '';
+}
+
+// «3–7 січ», «28 груд – 3 січ» or one day «7 січ».
+function rangeLabel(start, end) {
+  if (!start) return deadlineLabel(end);
+  const a = parseDay(start);
+  const b = parseDay(end);
+  if (a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()) return `${a.getDate()}–${deadlineLabel(end)}`;
+  const sameYear = a.getFullYear() === b.getFullYear() && b.getFullYear() === new Date().getFullYear();
+  const first = sameYear ? deadlineLabel(start) : deadlineFormatYear.format(a).replace(/\.$/, '');
+  return `${first} – ${deadlineLabel(end)}`;
+}
+
+// The date of a deadline: yellow today, red when passed, blue ahead. A period counts by its last day.
+function deadlineBadge(key, tag, start = '') {
   const today = dayKey(new Date());
-  const badge = el(tag, `deadline-date${key < today ? ' overdue' : key === today ? ' today' : ' future'}`, deadlineLabel(key));
-  badge.title = key < today ? 'Дедлайн минув' : 'Дедлайн';
+  const from = parseDay(start) && start < key ? start : '';
+  const badge = el(tag, `deadline-date${key < today ? ' overdue' : key === today ? ' today' : ' future'}`, rangeLabel(from, key));
+  badge.title = key < today ? 'Дедлайн минув' : from ? 'Дедлайн: період' : 'Дедлайн';
   return badge;
 }
 
@@ -707,7 +732,7 @@ function deadlineControl(note) {
   const wrap = el('div', 'deadline');
   const today = dayKey(new Date());
   if (note.deadline) {
-    const label = deadlineBadge(note.deadline, 'button');
+    const label = deadlineBadge(note.deadline, 'button', deadlineStart(note));
     label.type = 'button';
     label.setAttribute('aria-haspopup', 'true');
     label.addEventListener('click', () => openCalendar(note, label));
@@ -747,13 +772,15 @@ function openCalendar(note, anchor) {
   const same = calendar && calendar.anchor === anchor;
   closeCalendar();
   if (same) return;
-  const selected = parseDay(note.deadline);
+  const selected = parseDay(deadlineStart(note) || note.deadline);
   const base = selected || new Date();
   calendar = {
     node: el('div', 'calendar'),
     anchor,
     noteId: note.id,
     month: new Date(base.getFullYear(), base.getMonth(), 1),
+    range: Boolean(deadlineStart(note)), // «Період»: two clicks, the first and the last day
+    pending: '', // the first day picked, waiting for the last one
   };
   calendar.node.setAttribute('role', 'dialog');
   calendar.node.setAttribute('aria-label', 'Дедлайн');
@@ -769,6 +796,8 @@ function renderCalendar() {
   const { node, anchor, month } = calendar;
   const note = (state.myNotes || []).find((n) => n.id === calendar.noteId);
   const selected = note ? note.deadline : '';
+  const from = calendar.pending || (note && !calendar.pending ? deadlineStart(note) : '');
+  const to = calendar.pending ? '' : selected;
   const today = dayKey(new Date());
 
   const navButton = (text, label, delta) => {
@@ -800,27 +829,43 @@ function renderCalendar() {
     const cls = ['cal-day'];
     if (date.getMonth() !== month.getMonth()) cls.push('other');
     if (key === today) cls.push('today');
-    if (key === selected) cls.push('selected');
+    const chosen = key === to || key === from;
+    if (chosen) cls.push('selected');
+    if (from && to && key > from && key < to) cls.push('in-range');
     const b = el('button', cls.join(' '), String(date.getDate()));
     b.type = 'button';
     b.setAttribute('aria-label', deadlineFormatYear.format(date));
-    if (key === selected) b.setAttribute('aria-pressed', 'true');
-    b.addEventListener('click', () => chooseDeadline(key === selected ? '' : key));
+    if (chosen) b.setAttribute('aria-pressed', 'true');
+    b.addEventListener('click', () => pickDay(key));
     grid.append(b);
   }
 
   const foot = el('div', 'cal-foot');
   const todayBtn = el('button', 'cal-link', 'Сьогодні');
   todayBtn.type = 'button';
-  todayBtn.addEventListener('click', () => chooseDeadline(today));
-  foot.append(todayBtn);
+  todayBtn.addEventListener('click', () => pickDay(today));
+  // One day or a period «з – по»: the period takes two clicks, the first and the last day.
+  const mode = el('button', `cal-link cal-mode${calendar.range ? ' active' : ''}`, 'З – по');
+  mode.type = 'button';
+  mode.title = calendar.range ? 'Обрати один день' : 'Обрати період: перший і останній день';
+  mode.setAttribute('aria-pressed', String(calendar.range));
+  mode.addEventListener('click', () => {
+    calendar.range = !calendar.range;
+    calendar.pending = '';
+    renderCalendar();
+  });
+  foot.append(todayBtn, mode);
   if (selected) {
     const clear = el('button', 'cal-link danger', 'Прибрати дедлайн');
     clear.type = 'button';
     clear.addEventListener('click', () => chooseDeadline(''));
     foot.append(clear);
   }
-  node.replaceChildren(head, grid, foot);
+  const parts = [head, grid];
+  if (calendar.range) {
+    parts.push(el('p', 'cal-hint muted', calendar.pending ? 'Тепер обери останній день' : 'Обери перший день'));
+  }
+  node.replaceChildren(...parts, foot);
 
   const box = anchor.getBoundingClientRect();
   const width = node.offsetWidth;
@@ -830,15 +875,35 @@ function renderCalendar() {
   node.style.top = `${below + height > window.innerHeight - 8 && box.top - height - 6 > 8 ? box.top - height - 6 : below}px`;
 }
 
+// A click on a day: one day at once; in «З – по» the first click is the first day and the second
+// the last one (in either order; the same day twice is one day).
+function pickDay(key) {
+  if (!calendar.range) {
+    const note = (state.myNotes || []).find((n) => n.id === calendar.noteId);
+    const same = note && note.deadline === key && !deadlineStart(note);
+    chooseDeadline(same ? '' : key);
+    return;
+  }
+  if (!calendar.pending) {
+    calendar.pending = key;
+    renderCalendar();
+    return;
+  }
+  const [start, end] = calendar.pending < key ? [calendar.pending, key] : [key, calendar.pending];
+  chooseDeadline(end, start === end ? '' : start);
+}
+
 // Saves the deadline at once ('' removes it); goes back if the server refuses.
-function chooseDeadline(key) {
+function chooseDeadline(key, start = '') {
   const id = calendar && calendar.noteId;
   closeCalendar();
   const note = (state.myNotes || []).find((n) => n.id === id);
-  if (!note || (note.deadline || '') === key) return;
+  const from = key ? start : '';
+  if (!note || ((note.deadline || '') === key && deadlineStart(note) === from)) return;
   note.deadline = key;
+  note.deadline_start = from;
   renderMyNotes();
-  change('setNoteDeadline', { id, deadline: key });
+  change('setNoteDeadline', { id, deadline: key, start: from });
 }
 
 window.addEventListener('resize', closeCalendar);
@@ -1123,7 +1188,8 @@ function prefetchPeopleSoon() {
   if (prefetchedFor === userId) return;
   prefetchedFor = userId;
   preloadTeamPhoto();
-  Promise.resolve(refreshing).finally(() => setTimeout(() => prefetchPeople(userId), 300));
+  // At the same time as the refresh of the own notes: the server answers both at once.
+  setTimeout(() => prefetchPeople(userId), 300);
 }
 
 async function prefetchPeople(userId) {
@@ -1153,6 +1219,7 @@ async function prefetchPeople(userId) {
     savePeople(userId, `profile:${id}`, profile);
     saveMarks(userId, id, marks);
   });
+  if (Array.isArray(data.team_marks)) saveMarks(userId, 'team', data.team_marks);
 }
 
 // The own profile is built from the own notes, already on this device: only the public ones,
@@ -2619,7 +2686,7 @@ function bindEvents() {
       saveNote,
       deleteNote: (p) => deleteNote(p.id),
       setNotePinned: (p) => setNotePinned(p.id, p.pinned),
-      setNoteDeadline: (p) => setNoteDeadline(p.id, p.deadline),
+      setNoteDeadline: (p) => setNoteDeadline(p.id, p.deadline, p.start),
       setNoteColor: (p) => setNoteColor(p.id, p.color),
       moveNote: (p) => moveNote(p.id, p.folder_id),
       reorderNotes: (p) => reorderNotes(p.ids),
@@ -2660,7 +2727,7 @@ function bindEvents() {
   $('btn-theme').addEventListener('click', toggleTheme);
   $('btn-new-folder').addEventListener('click', () => openFolderDialog(null, true));
   $('btn-new-folder').replaceChildren(icon('folderPlus'));
-  $('btn-delete-folder').replaceChildren(icon('trash'));
+  $('btn-delete-folder').replaceChildren(icon('trash'), el('span', '', 'Видалити'));
   $('btn-signout-profile').addEventListener('click', () => {
     if (state.busy) return;
     $('profile-dialog').close();
@@ -2686,6 +2753,12 @@ function bindEvents() {
   });
 
   $('btn-new-note').addEventListener('click', () => openEditor());
+  // Tab in the title goes straight to the text of the note (not to the toolbar buttons).
+  $('note-title').addEventListener('keydown', (event) => {
+    if (event.key !== 'Tab' || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    bodyEditor().focus();
+  });
   document.querySelectorAll('.sort-btn').forEach((btn) => btn.addEventListener('click', toggleSortMenu));
   document.querySelectorAll('.view-list-btn').forEach((btn) => {
     btn.replaceChildren(icon('rows'));

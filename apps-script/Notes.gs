@@ -242,7 +242,8 @@ function actionListNoteVersions_(user, payload) {
 
 /**
  * Action `setNoteDeadline`: sets the deadline of the author's own note ('YYYY-MM-DD'),
- * or removes it (''). Returns the note.
+ * or removes it (''). With start ('YYYY-MM-DD', before the deadline) it is a period «from – to»;
+ * without start, one day. Returns the note.
  */
 function actionSetNoteDeadline_(user, payload) {
   var id = payload && typeof payload.id === 'string' ? payload.id : '';
@@ -251,12 +252,16 @@ function actionSetNoteDeadline_(user, payload) {
   if (typeof deadline !== 'string' || (deadline && !isValidDay_(deadline))) {
     throw apiError_('VALIDATION', 'deadline must be YYYY-MM-DD or empty');
   }
+  var start = typeof payload.start === 'string' ? payload.start.trim() : '';
+  if (start && !isValidDay_(start)) throw apiError_('VALIDATION', 'start must be YYYY-MM-DD or empty');
+  if (!deadline || start >= deadline) start = ''; // one day: no period
   return withLock_(function () {
     ensureColumns_('Notes');
     var row = findOwnNote_(user, id);
     // updated_at is left alone: a deadline does not change the note's text.
-    updateRow_('Notes', row._row, { deadline: deadline });
+    updateRow_('Notes', row._row, { deadline: deadline, deadline_start: start });
     row.deadline = deadline;
+    row.deadline_start = start;
     return toMyNote_(row);
   });
 }
@@ -308,6 +313,13 @@ function deadlineText_(value) {
   if (value instanceof Date) return Utilities.formatDate(value, Session.getScriptTimeZone(), 'yyyy-MM-dd');
   var text = cellText_(value).trim();
   return isValidDay_(text) ? text : '';
+}
+
+/** The first day of a deadline period ('' = the deadline is one day). */
+function deadlineStart_(row) {
+  var end = deadlineText_(row.deadline);
+  var start = deadlineText_(row.deadline_start);
+  return end && start && start < end ? start : '';
 }
 
 /** The author's own non-deleted rows. */
@@ -399,6 +411,7 @@ function toMyNote_(row) {
     pinned: isTrue_(row.pinned),
     folder_id: cellText_(row.folder_id),
     deadline: deadlineText_(row.deadline),
+    deadline_start: deadlineStart_(row),
     color: noteColor_(row.color),
     created_at: cellText_(row.created_at),
     updated_at: cellText_(row.updated_at)

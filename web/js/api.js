@@ -130,9 +130,10 @@ export function moveNote(id, folderId) {
   return call('moveNote', { id, folder_id: folderId || '' });
 }
 
-// Sets the deadline of an own note: 'YYYY-MM-DD', or '' to remove it. Returns the note.
-export function setNoteDeadline(id, deadline) {
-  return call('setNoteDeadline', { id, deadline: deadline || '' });
+// Sets the deadline of an own note: 'YYYY-MM-DD', or '' to remove it; with start (an earlier
+// 'YYYY-MM-DD') it is a period «from – to». Returns the note (deadline_start: '' = one day).
+export function setNoteDeadline(id, deadline, start = '') {
+  return call('setNoteDeadline', { id, deadline: deadline || '', start: (deadline && start) || '' });
 }
 
 // Background colour of an own note: 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'gray' | ''.

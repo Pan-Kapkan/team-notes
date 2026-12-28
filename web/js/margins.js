@@ -2,7 +2,7 @@
 // profile. The margins are fixed on screen (they do not scroll) and exist only where the
 // window is wide enough. All user content goes in with textContent / validated data URLs.
 import { listMarks, saveMark, moveMark, deleteMark, restoreMark } from './api.js';
-import { loadMarks, saveMarks } from './cache.js';
+import { loadMarks, loadMarksLater, saveMarks } from './cache.js';
 import { icon } from './icons.js';
 
 const MIN_MARGIN = 150; // px: narrower margins are not shown (phones, small windows)
@@ -75,12 +75,25 @@ export async function showMargins(user) {
   const token = {};
   const viewer = hooks.viewerId ? hooks.viewerId() : '';
   const kept = viewer ? loadMarks(viewer, key) : undefined;
-  current = { key, user, marks: Array.isArray(kept) ? kept : [], token, viewer };
+  // known: the marks are real (kept or loaded), not the empty start; only then are they kept.
+  current = { key, user, marks: Array.isArray(kept) ? kept : [], token, viewer, known: Array.isArray(kept) };
   layout();
+  let fresh = false;
+  if (!Array.isArray(kept) && viewer) {
+    // Not in memory yet: the device copy comes in a moment, long before the server answers.
+    loadMarksLater(viewer, key).then((later) => {
+      if (fresh || !Array.isArray(later) || !current || current.token !== token) return;
+      current.marks = later;
+      current.known = true;
+      renderMarks();
+    });
+  }
   try {
     const marks = await listMarks(current.key);
     if (!current || current.token !== token) return;
+    fresh = true;
     current.marks = marks;
+    current.known = true;
     renderMarks();
   } catch (err) {
     if (hooks.onSessionError(err)) return;
@@ -96,6 +109,7 @@ async function refreshMarks() {
     const marks = await listMarks(target.key);
     if (current !== target) return;
     target.marks = marks;
+    target.known = true;
     renderMarks();
   } catch (err) {
     hooks.onSessionError(err);
@@ -114,7 +128,10 @@ export function hideMargins() {
 // ---------- Layout ----------
 
 function marginBoxes() {
-  const column = document.querySelector('main.container');
+  // «Команда»: the margins are on both sides of the team photo.
+  const column = current && current.user.board
+    ? document.querySelector('.team-photo')
+    : document.querySelector('main.container');
   const top = ($('topbar')?.getBoundingClientRect().bottom || 0) + GAP;
   const bottom = window.innerHeight - GAP;
   if (!column) return { left: null, right: null };
@@ -154,7 +171,7 @@ function availableSide(side) {
 // ---------- Marks ----------
 
 function keepMarks() {
-  if (current && current.viewer) saveMarks(current.viewer, current.key, current.marks);
+  if (current && current.viewer && current.known) saveMarks(current.viewer, current.key, current.marks);
 }
 
 function renderMarks() {
@@ -272,7 +289,7 @@ function renderMark(mark) {
 
 async function removeMark(mark) {
   const what = mark.kind === 'text' ? 'цей текст' : mark.kind === 'draw' ? 'цей малюнок' : 'цю картинку';
-  if (!confirm(`Видалити ${what} з поля профілю?`)) return;
+  if (!confirm(`Видалити ${what} з ${current && current.user.board ? 'полів «Команди»' : 'поля профілю'}?`)) return;
   const before = current.marks;
   current.marks = before.filter((m) => m.id !== mark.id);
   renderMarks();
@@ -573,7 +590,7 @@ function openMarkDialog(kind, mark = null) {
     area.maxLength = TEXT_MAX;
     area.rows = 5;
     area.value = mark ? mark.data : '';
-    area.placeholder = current.user.me ? 'Напиши щось…' : 'Напиши щось колезі…';
+    area.placeholder = current.user.me ? 'Напиши щось…' : current.user.board ? 'Напиши щось команді…' : 'Напиши щось колезі…';
     const counter = el('span', 'counter muted');
     const count = () => { counter.textContent = `${area.value.length} / ${TEXT_MAX}`; };
     area.addEventListener('input', count);
