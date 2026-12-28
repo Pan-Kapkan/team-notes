@@ -47,7 +47,7 @@ function button(className, iconName, label, text) {
 
 export function initMargins(options) {
   hooks = { ...hooks, ...options };
-  addButton = button('margin-add', 'plus', 'Залишити прикольчик');
+  addButton = button('margin-add', '', 'Залишити прикольчик', '+'); // a Montserrat glyph, like the «?»
   addButton.setAttribute('aria-haspopup', 'true');
   addButton.hidden = true;
   addButton.addEventListener('click', toggleAddMenu);
