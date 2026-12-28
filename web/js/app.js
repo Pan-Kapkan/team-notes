@@ -779,8 +779,6 @@ function openCalendar(note, anchor) {
     anchor,
     noteId: note.id,
     month: new Date(base.getFullYear(), base.getMonth(), 1),
-    range: Boolean(deadlineStart(note)), // «Період»: two clicks, the first and the last day
-    pending: '', // the first day picked, waiting for the last one
   };
   calendar.node.setAttribute('role', 'dialog');
   calendar.node.setAttribute('aria-label', 'Дедлайн');
@@ -796,8 +794,8 @@ function renderCalendar() {
   const { node, anchor, month } = calendar;
   const note = (state.myNotes || []).find((n) => n.id === calendar.noteId);
   const selected = note ? note.deadline : '';
-  const from = calendar.pending || (note && !calendar.pending ? deadlineStart(note) : '');
-  const to = calendar.pending ? '' : selected;
+  const from = note ? deadlineStart(note) : '';
+  const to = selected;
   const today = dayKey(new Date());
 
   const navButton = (text, label, delta) => {
@@ -844,28 +842,14 @@ function renderCalendar() {
   const todayBtn = el('button', 'cal-link', 'Сьогодні');
   todayBtn.type = 'button';
   todayBtn.addEventListener('click', () => pickDay(today));
-  // One day or a period «з – по»: the period takes two clicks, the first and the last day.
-  const mode = el('button', `cal-link cal-mode${calendar.range ? ' active' : ''}`, 'З – по');
-  mode.type = 'button';
-  mode.title = calendar.range ? 'Обрати один день' : 'Обрати період: перший і останній день';
-  mode.setAttribute('aria-pressed', String(calendar.range));
-  mode.addEventListener('click', () => {
-    calendar.range = !calendar.range;
-    calendar.pending = '';
-    renderCalendar();
-  });
-  foot.append(todayBtn, mode);
+  foot.append(todayBtn);
   if (selected) {
     const clear = el('button', 'cal-link danger', 'Прибрати дедлайн');
     clear.type = 'button';
     clear.addEventListener('click', () => chooseDeadline(''));
     foot.append(clear);
   }
-  const parts = [head, grid];
-  if (calendar.range) {
-    parts.push(el('p', 'cal-hint muted', calendar.pending ? 'Тепер обери останній день' : 'Обери перший день'));
-  }
-  node.replaceChildren(...parts, foot);
+  node.replaceChildren(head, grid, foot);
 
   const box = anchor.getBoundingClientRect();
   const width = node.offsetWidth;
@@ -875,28 +859,22 @@ function renderCalendar() {
   node.style.top = `${below + height > window.innerHeight - 8 && box.top - height - 6 > 8 ? box.top - height - 6 : below}px`;
 }
 
-// A click on a day: one day at once; in «З – по» the first click is the first day and the second
-// the last one (in either order; the same day twice is one day).
+// A click on a day goes round: no date or a period → this day alone (a fixed deadline); one day
+// set → a later day makes the period «з – по», an earlier one becomes the new single day; the same
+// day again changes nothing. Each click is saved at once and the calendar stays open.
 function pickDay(key) {
-  if (!calendar.range) {
-    const note = (state.myNotes || []).find((n) => n.id === calendar.noteId);
-    const same = note && note.deadline === key && !deadlineStart(note);
-    chooseDeadline(same ? '' : key);
-    return;
-  }
-  if (!calendar.pending) {
-    calendar.pending = key;
-    renderCalendar();
-    return;
-  }
-  const [start, end] = calendar.pending < key ? [calendar.pending, key] : [key, calendar.pending];
-  chooseDeadline(end, start === end ? '' : start);
+  const note = (state.myNotes || []).find((n) => n.id === calendar.noteId);
+  if (!note) return;
+  const single = note.deadline && !deadlineStart(note);
+  if (single && key > note.deadline) chooseDeadline(key, note.deadline, true);
+  else chooseDeadline(key, '', true);
 }
 
-// Saves the deadline at once ('' removes it); goes back if the server refuses.
-function chooseDeadline(key, start = '') {
+// Saves the deadline at once ('' removes it); goes back if the server refuses. With keepOpen the
+// calendar stays open on the redrawn note.
+function chooseDeadline(key, start = '', keepOpen = false) {
   const id = calendar && calendar.noteId;
-  closeCalendar();
+  if (!keepOpen) closeCalendar();
   const note = (state.myNotes || []).find((n) => n.id === id);
   const from = key ? start : '';
   if (!note || ((note.deadline || '') === key && deadlineStart(note) === from)) return;
@@ -904,6 +882,16 @@ function chooseDeadline(key, start = '') {
   note.deadline_start = from;
   renderMyNotes();
   change('setNoteDeadline', { id, deadline: key, start: from });
+  if (keepOpen && calendar) reanchorCalendar();
+}
+
+// The list was redrawn: the calendar follows the note's new deadline button.
+function reanchorCalendar() {
+  const anchor = $('my-list').querySelector(`.note-row[data-id="${CSS.escape(calendar.noteId)}"] .deadline > button`);
+  if (!anchor) { closeCalendar(); return; }
+  calendar.anchor = anchor;
+  anchor.setAttribute('aria-expanded', 'true');
+  renderCalendar();
 }
 
 window.addEventListener('resize', closeCalendar);
