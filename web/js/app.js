@@ -716,11 +716,18 @@ function parseDay(key) {
   return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
 }
 
+// «4 січ» or «4 січ 2027»: no dot after the month and no «р.» after the year.
+function dayLabel(date, withYear) {
+  const parts = (withYear ? deadlineFormatYear : deadlineFormat).formatToParts(date);
+  const part = (type) => (parts.find((p) => p.type === type) || {}).value || '';
+  const text = `${part('day')} ${part('month').replace(/\.$/, '')}`;
+  return withYear ? `${text} ${part('year')}` : text;
+}
+
 function deadlineLabel(key) {
   const date = parseDay(key);
   if (!date) return '';
-  const fmt = date.getFullYear() === new Date().getFullYear() ? deadlineFormat : deadlineFormatYear;
-  return fmt.format(date).replace(/\.$/, '');
+  return dayLabel(date, date.getFullYear() !== new Date().getFullYear());
 }
 
 // The first day of a period «from – to» ('' = the deadline is one day).
@@ -736,7 +743,7 @@ function rangeLabel(start, end) {
   const b = parseDay(end);
   if (a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()) return `${a.getDate()}–${deadlineLabel(end)}`;
   const sameYear = a.getFullYear() === b.getFullYear() && b.getFullYear() === new Date().getFullYear();
-  const first = sameYear ? deadlineLabel(start) : deadlineFormatYear.format(a).replace(/\.$/, '');
+  const first = sameYear ? deadlineLabel(start) : dayLabel(a, true);
   return `${first} – ${deadlineLabel(end)}`;
 }
 

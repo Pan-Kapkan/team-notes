@@ -44,8 +44,7 @@ function btn(className, text, title) {
 
 export function initFeedback(options) {
   hooks = options;
-  button = btn('feedback-btn', '', 'Фідбек');
-  button.append(icon('help')); // a line icon, like the «+» on the left
+  button = btn('feedback-btn', '?', 'Фідбек'); // a Montserrat glyph, like the «+» on the left
   button.hidden = true;
   button.setAttribute('aria-haspopup', 'dialog');
   button.addEventListener('click', openFeedback);
