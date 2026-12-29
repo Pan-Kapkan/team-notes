@@ -670,6 +670,35 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
 
   // ---------- Operations ----------
 
+  // Shift+Enter: a new line inside the same block (same list item, quote or heading),
+  // and the formatting around the caret goes on.
+  function lineBreak() {
+    const range = selectionRange();
+    const blk = currentBlock();
+    if (!range || !blk || blk.dataset.type === 'hr') return;
+    if (!range.collapsed) range.deleteContents();
+    const br = document.createElement('br');
+    range.insertNode(br);
+    // A break at the very end needs one more <br>, or the new empty line does not show.
+    const after = document.createRange();
+    after.setStartAfter(br);
+    after.setEnd(blk, blk.childNodes.length);
+    if (after.toString() === '' && !after.cloneContents().querySelector('br, img')) br.after(document.createElement('br'));
+    const sel = window.getSelection();
+    const caret = document.createRange();
+    caret.setStartAfter(br);
+    caret.collapse(true);
+    sel.removeAllRanges();
+    sel.addRange(caret);
+  }
+
+  // Removes the <br> that only holds an empty last line open (not the breaks inside the text).
+  function dropTrailingBr(blk) {
+    let last = blk.lastChild;
+    while (last && last.nodeType === Node.ELEMENT_NODE && last.nodeName !== 'BR' && last.lastChild) last = last.lastChild;
+    if (last && last.nodeName === 'BR') last.remove();
+  }
+
   function splitBlock() {
     const range = selectionRange();
     const blk = currentBlock();
@@ -745,10 +774,9 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
       event.preventDefault();
       step(() => {
         const at = prev.textContent.length;
-        if (isEmpty(prev)) prev.replaceChildren();
-        Array.from(prev.querySelectorAll('br')).forEach((br) => br.remove());
-        const moved = Array.from(blk.childNodes).filter((n) => n.nodeName !== 'BR');
-        prev.append(...moved);
+        if (isEmpty(prev)) prev.replaceChildren(); else dropTrailingBr(prev);
+        if (isEmpty(blk)) blk.replaceChildren(); else dropTrailingBr(blk);
+        prev.append(...Array.from(blk.childNodes));
         blk.remove();
         fillEmpty(prev);
         placeCaret(prev, at);
@@ -770,9 +798,9 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
     step(() => {
       if (next.dataset.type === 'hr') { next.remove(); return; }
       const at = blk.textContent.length;
-      if (isEmpty(blk)) blk.replaceChildren();
-      Array.from(blk.querySelectorAll('br')).forEach((br) => br.remove());
-      blk.append(...Array.from(next.childNodes).filter((n) => n.nodeName !== 'BR'));
+      if (isEmpty(blk)) blk.replaceChildren(); else dropTrailingBr(blk);
+      if (isEmpty(next)) next.replaceChildren(); else dropTrailingBr(next);
+      blk.append(...Array.from(next.childNodes));
       next.remove();
       fillEmpty(blk);
       placeCaret(blk, at);
@@ -1089,7 +1117,8 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
       const pasted = parseBlocks(lines.join('\n'));
       const nums = listNumbers(pasted);
       // First line joins the current block; the others become blocks of their own.
-      Array.from(blk.querySelectorAll('br')).forEach((br) => br.remove());
+      // The text after the caret (with the <br> holding an empty line) went into `rest`; a <br>
+      // still here is a line break before the caret (Shift+Enter) and stays.
       appendInline(blk, parseInline(pasted[0].type === 'hr' ? '---' : pasted[0].text));
       let last = blk;
       pasted.slice(1).forEach((b, i) => {
@@ -1159,6 +1188,9 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
     } else if (event.key === 'Tab' && !mod && !event.altKey) {
       event.preventDefault();
       changeIndent(event.shiftKey ? -1 : 1);
+    } else if (event.key === 'Enter' && event.shiftKey && !mod && !event.isComposing) {
+      event.preventDefault();
+      step(lineBreak);
     } else if (event.key === 'Enter' && !mod && !event.isComposing) {
       event.preventDefault();
       step(splitBlock);
@@ -1173,9 +1205,9 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
     if (event.inputType === 'historyUndo') { event.preventDefault(); undo(); }
     else if (event.inputType === 'historyRedo') { event.preventDefault(); redo(); }
     else if (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak') {
-      // Phones send Enter here instead of keydown.
+      // Phones send Enter here instead of keydown (Shift+Enter as insertLineBreak).
       event.preventDefault();
-      step(splitBlock);
+      step(event.inputType === 'insertLineBreak' ? lineBreak : splitBlock);
     } else if (event.inputType === 'insertFromDrop') {
       event.preventDefault();
     }

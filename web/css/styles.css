@@ -646,6 +646,8 @@ body.is-dragging, body.is-dragging * { user-select: none; cursor: grabbing !impo
    balanced by a transparent 3 px line above it. */
 .topbar .tab { padding: 0.55rem 0.8rem; border-top: 3px solid transparent; border-bottom-width: 3px; font-size: 17.8px; font-weight: 600; }
 .user-chip .user-name-text { font-size: 17.8px; font-weight: 600; }
+/* The nick of the open profile: a long one is cut with «…» */
+.topbar .tab-person { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
 .tabs[hidden] { display: none; }
 
 .icon-btn {
@@ -1255,6 +1257,9 @@ button.feedback-file.loading { opacity: 0.6; cursor: progress; }
 .feedback-mark .ico { width: 1.1rem; height: 1.1rem; stroke-width: 2.2; }
 .feedback-mark.done:hover, .feedback-mark.done.on { color: #fff; background: #16a34a; border-color: #16a34a; }
 .feedback-mark.rejected:hover, .feedback-mark.rejected.on { color: #fff; background: var(--error); border-color: var(--error); }
+.feedback-mark.remove:hover { color: var(--error); border-color: var(--error); }
+.feedback-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-top: 0.6rem; padding-top: 0.6rem; border-top: 1px solid var(--border); }
+.feedback-confirm span { margin-right: auto; }
 .feedback-body { margin-top: 0.45rem; overflow-wrap: anywhere; }
 .feedback-item .feedback-chips { margin-top: 0.55rem; }
 @media (max-width: 480px) { .feedback-chip-name { max-width: 10rem; } }

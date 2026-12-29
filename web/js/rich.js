@@ -7,6 +7,8 @@
 // Inline: **bold**, ^^semibold^^, *italic*, ++underline++, ~~strikethrough~~, `code`, [text](https://link),
 //         {red}coloured text{/} (colours: TEXT_COLORS), ![description](https://image).
 // A backslash escapes a markup character: \* \# \[ ...
+// A backslash at the very end of a line is a line break inside the block (Shift+Enter): the next
+// line continues the same block, with its formatting.
 //
 // Rendering builds DOM nodes with textContent only. User text never goes through innerHTML,
 // and links are limited to http(s) and mailto, so a note cannot inject markup or scripts.
@@ -19,7 +21,19 @@ const HEADING_LEVEL = { h1: 1, h2: 2, h3: 3 };
 
 // Parses text into blocks: [{ type, indent, checked, text }], text = raw inline markup.
 export function parseBlocks(md) {
-  return String(md || '').replace(/\r\n?/g, '\n').split('\n').map(parseLine);
+  return blockLines(md).map(parseLine);
+}
+
+// The lines of the text, one per block: a line ending in an unescaped backslash goes on into
+// the next one (kept as a backslash and a newline inside the block's text).
+function blockLines(md) {
+  const out = [];
+  let goesOn = false;
+  String(md || '').replace(/\r\n?/g, '\n').split('\n').forEach((line) => {
+    if (goesOn) out[out.length - 1] += `\n${line}`; else out.push(line);
+    goesOn = /(?:^|[^\\])(?:\\\\)*\\$/.test(line);
+  });
+  return out;
 }
 
 function parseLine(line) {
@@ -29,12 +43,12 @@ function parseLine(line) {
   let m;
   const block = (type, text = '', checked = false) => ({ type, indent, checked, text });
 
-  if ((m = rest.match(/^(#{1,3}) (.*)$/))) return block(`h${m[1].length}`, m[2]);
+  if ((m = rest.match(/^(#{1,3}) (.*)$/s))) return block(`h${m[1].length}`, m[2]);
   if (/^(-{3,}|\*{3,}|_{3,})$/.test(rest)) return block('hr');
-  if ((m = rest.match(/^[-*] \[([ xX])\](?: (.*))?$/))) return block('todo', m[2] || '', m[1] !== ' ');
-  if ((m = rest.match(/^[-*](?: (.*))?$/))) return block('ul', m[1] || '');
-  if ((m = rest.match(/^\d{1,9}[.)](?: (.*))?$/))) return block('ol', m[1] || '');
-  if ((m = rest.match(/^>(?: (.*))?$/))) return block('quote', m[1] || '');
+  if ((m = rest.match(/^[-*] \[([ xX])\](?: (.*))?$/s))) return block('todo', m[2] || '', m[1] !== ' ');
+  if ((m = rest.match(/^[-*](?: (.*))?$/s))) return block('ul', m[1] || '');
+  if ((m = rest.match(/^\d{1,9}[.)](?: (.*))?$/s))) return block('ol', m[1] || '');
+  if ((m = rest.match(/^>(?: (.*))?$/s))) return block('quote', m[1] || '');
   // «\3. text»: a paragraph that starts with a number (escaped when saved); digits are not inline escapes.
   if (/^\\\d{1,9}[.)](?: |$)/.test(rest)) return block('p', rest.slice(1));
   return block('p', rest);
@@ -84,9 +98,9 @@ export function headingLevel(type) {
   return HEADING_LEVEL[type] || 0;
 }
 
-// Flips the checkbox on one line (block index = line index). Returns the new text.
+// Flips the checkbox of one block (by block index). Returns the new text.
 export function toggleTodo(md, index, checked) {
-  const lines = String(md || '').replace(/\r\n?/g, '\n').split('\n');
+  const lines = blockLines(md);
   if (index < 0 || index >= lines.length) return md;
   lines[index] = lines[index].replace(/^( *[-*] )\[[ xX]\]/, `$1[${checked ? 'x' : ' '}]`);
   return lines.join('\n');
@@ -189,6 +203,7 @@ export function parseInline(s) {
     const ch = s[i];
 
     if (ch === '\\' && PUNCT.test(s[i + 1] || '')) { text += s[i + 1]; i += 2; continue; }
+    if (ch === '\\' && s[i + 1] === '\n') { push({ t: 'br' }); i += 2; continue; }
 
     if (ch === '`') {
       const end = s.indexOf('`', i + 1);
@@ -293,6 +308,8 @@ export function appendInline(parent, nodes) {
   nodes.forEach((node) => {
     if (node.t === 'text') {
       parent.append(document.createTextNode(node.v));
+    } else if (node.t === 'br') {
+      parent.append(document.createElement('br'));
     } else if (node.t === 'code') {
       const code = document.createElement('code');
       code.textContent = node.v;
@@ -338,7 +355,7 @@ export function imageElement(src, alt = '') {
 }
 
 // Inline DOM (from the editor) -> inline markup. Unknown elements keep only their text.
-export function inlineFromDom(node) {
+export function inlineFromDom(node, root = node) {
   let out = '';
   node.childNodes.forEach((child) => {
     if (child.nodeType === Node.TEXT_NODE) {
@@ -347,8 +364,10 @@ export function inlineFromDom(node) {
     }
     if (child.nodeType !== Node.ELEMENT_NODE || child.dataset?.caret !== undefined) return;
     const tag = child.tagName;
-    const inner = () => inlineFromDom(child);
-    if (tag === 'BR') return;
+    const inner = () => inlineFromDom(child, root);
+    // A line break inside the block (Shift+Enter). The last <br> of a block only holds its
+    // empty last line open in the editor, so it is not saved.
+    if (tag === 'BR') { if (contentAfter(child, root)) out += '\\\n'; return; }
     if (tag === 'CODE') {
       const value = child.textContent.replace(/ /g, ' ');
       out += value && !value.includes('`') ? `\`${value}\`` : escapeInline(value);
@@ -387,6 +406,14 @@ export function inlineFromDom(node) {
     }
   });
   return out;
+}
+
+function contentAfter(node, root) {
+  const r = document.createRange();
+  r.setStartAfter(node);
+  r.setEnd(root, root.childNodes.length);
+  if (r.toString().replace(/\u200b/g, '') !== '') return true;
+  return Boolean(r.cloneContents().querySelector('img'));
 }
 
 // Markers hug the text: spaces stay outside, empty spans are dropped.

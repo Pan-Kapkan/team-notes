@@ -125,7 +125,7 @@ function buildForm() {
   const box = el('input');
   box.type = 'checkbox';
   box.checked = false; // signed by default
-  anon.append(box, el('span', '', 'Залишити анонімно (ім’я ніхто не побачить)'));
+  anon.append(box, el('span', '', 'Надіслати анонімно'));
   form.append(anon);
 
   const status = el('p', 'status');
@@ -275,7 +275,9 @@ function buildList() {
       items.replaceChildren(el('div', 'feedback-loading'));
       return;
     }
-    const shown = list.filter((f) => f.status === tab);
+    // «Нові»: the oldest first (the next to look at); solved and rejected: the newest first.
+    const shown = list.filter((f) => f.status === tab)
+      .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0) * (tab === 'new' ? 1 : -1));
     if (!shown.length) {
       items.replaceChildren(el('p', 'empty', tab === 'new' ? 'Нових звернень немає.' : 'Тут поки порожньо.'));
       return;
@@ -296,6 +298,12 @@ function buildList() {
     done.addEventListener('click', () => changeStatus(item, item.status === 'done' ? 'new' : 'done'));
     reject.addEventListener('click', () => changeStatus(item, item.status === 'rejected' ? 'new' : 'rejected'));
     tools.append(done, reject);
+    if (item.status !== 'new') {
+      const remove = btn('feedback-mark remove', '', 'Видалити звернення');
+      remove.append(icon('trash'));
+      remove.addEventListener('click', () => askDelete(item, card));
+      tools.append(remove);
+    }
     head.append(who, when, tools);
     card.append(head);
     if (item.body) {
@@ -327,6 +335,36 @@ function buildList() {
       item.status = before;
       render();
       if (hooks.onSessionError(err)) { dialog.close(); return; }
+      setStatus(hooks.errorText(err), 'error');
+    }
+  }
+
+  // Asks inside the card first: a deleted request (and its files) is gone for good.
+  function askDelete(item, card) {
+    if (card.querySelector('.feedback-confirm')) return;
+    const row = el('div', 'feedback-confirm');
+    const yes = btn('btn btn-small btn-danger', 'Видалити');
+    const no = btn('btn btn-small btn-ghost', 'Скасувати');
+    no.addEventListener('click', () => row.remove());
+    yes.addEventListener('click', () => deleteItem(item));
+    row.append(el('span', '', 'Видалити звернення назавжди разом із файлами?'), yes, no);
+    card.append(row);
+    yes.focus();
+  }
+
+  async function deleteItem(item) {
+    const at = list.indexOf(item);
+    if (at === -1) return;
+    list.splice(at, 1); // gone at once; put back if the server says no
+    render();
+    setStatus('');
+    try {
+      await hooks.api.deleteFeedback(item.id);
+    } catch (err) {
+      if (hooks.onSessionError(err)) { dialog.close(); return; }
+      if (err && err.code === 'NOT_FOUND') return; // already deleted elsewhere
+      list.splice(Math.min(at, list.length), 0, item);
+      render();
       setStatus(hooks.errorText(err), 'error');
     }
   }
