@@ -4,6 +4,7 @@
 import {
   parseBlocks, blocksToMarkdown, listNumbers, parseInline, appendInline, inlineFromDom,
   blockElement, safeHref, safeImageSrc, MAX_INDENT, TEXT_COLORS, isTextColor, paintColor,
+  findUrls, linkUrls,
 } from './rich.js';
 import { icon } from './icons.js';
 import { openColorPicker, rgbaOf } from './colorpicker.js';
@@ -1092,10 +1093,109 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
     return true;
   }
 
+  // The nearest <a> or <code> around a place in the text.
+  function inlineAround(node, tag) {
+    const elNode = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    const found = elNode && elNode.closest(tag);
+    return found && root.contains(found) ? found : null;
+  }
+
+  // A start or end of a range at a text offset of the block.
+  function textPoint(blk, offset) {
+    const walker = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT);
+    let left = offset;
+    let node = walker.nextNode();
+    while (node && left > node.nodeValue.length) {
+      left -= node.nodeValue.length;
+      node = walker.nextNode();
+    }
+    return node ? [node, left] : [blk, blk.childNodes.length];
+  }
+
+  function caretAfter(node) {
+    const r = document.createRange();
+    r.setStartAfter(node);
+    r.collapse(true);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+  }
+
+  // An address pasted over selected text makes that text a link (or gives a selected link
+  // the new address). Returns false when the text should simply be replaced.
+  function linkSelection(href) {
+    const range = selectionRange();
+    if (!range || range.collapsed) return false;
+    const blk = blockOf(range.startContainer);
+    if (!blk || blk !== blockOf(range.endContainer)) return false;
+    const selected = range.toString().trim();
+    if (!selected || findUrls(selected).length) return false; // an address is replaced, not relabelled
+    if (inlineAround(range.commonAncestorContainer, 'code')) return false;
+    const inLink = inlineAround(range.commonAncestorContainer, 'a');
+    step(() => {
+      if (inLink) {
+        inLink.setAttribute('href', href);
+        caretAfter(inLink);
+        return;
+      }
+      const a = document.createElement('a');
+      a.setAttribute('href', href);
+      a.append(range.extractContents());
+      a.querySelectorAll('a').forEach((inner) => inner.replaceWith(...inner.childNodes));
+      range.insertNode(a);
+      // Links that were only partly selected may leave empty pieces behind.
+      blk.querySelectorAll('a').forEach((n) => { if (!n.textContent && !n.querySelector('img')) n.remove(); });
+      caretAfter(a);
+    });
+    return true;
+  }
+
+  // Inserts one line of text at the caret and turns the addresses in it into links.
+  function pasteLine(text) {
+    const urls = findUrls(text);
+    if (!urls.length) {
+      document.execCommand('insertText', false, text);
+      return;
+    }
+    step(() => {
+      // Delete first: typing over a whole link would keep the old <a> with its old address.
+      const range = selectionRange();
+      if (range && !range.collapsed) document.execCommand('delete');
+      document.execCommand('insertText', false, text);
+      const blk = currentBlock();
+      if (!blk) return;
+      const end = textBeforeCaret(blk).length;
+      const from = end - text.length;
+      let last = null;
+      urls.reverse().forEach((url) => {
+        const r = document.createRange();
+        // From the end of the address: a start at a border belongs to the text after it.
+        const [endNode, endAt] = textPoint(blk, from + url.end);
+        const [startNode, startAt] = textPoint(blk, from + url.start + 1);
+        r.setStart(startNode, startAt - 1);
+        r.setEnd(endNode, endAt);
+        if (inlineAround(startNode, 'a') || inlineAround(startNode, 'code')) return;
+        const a = document.createElement('a');
+        a.setAttribute('href', url.href);
+        a.append(r.extractContents());
+        r.insertNode(a);
+        if (!last) last = { a, atEnd: url.end === text.length };
+      });
+      if (last && last.atEnd) caretAfter(last.a);
+      else placeCaret(blk, end);
+    });
+  }
+
   function pastePlain(text) {
+    const whole = text.trim();
+    const [only] = findUrls(whole);
+    if (only && only.start === 0 && only.end === whole.length) {
+      if (!linkSelection(only.href)) pasteLine(whole);
+      return;
+    }
     const lines = text.replace(/\r\n?/g, '\n').split('\n');
     if (lines.length === 1) {
-      document.execCommand('insertText', false, lines[0]);
+      pasteLine(lines[0]);
       return;
     }
     const range = selectionRange();
@@ -1119,7 +1219,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
       // First line joins the current block; the others become blocks of their own.
       // The text after the caret (with the <br> holding an empty line) went into `rest`; a <br>
       // still here is a line break before the caret (Shift+Enter) and stays.
-      appendInline(blk, parseInline(pasted[0].type === 'hr' ? '---' : pasted[0].text));
+      appendInline(blk, linkUrls(parseInline(pasted[0].type === 'hr' ? '---' : pasted[0].text)));
       let last = blk;
       pasted.slice(1).forEach((b, i) => {
         const node = makeBlock(b.type, b.indent);
@@ -1127,7 +1227,7 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
         if (b.type === 'todo' && b.checked) node.dataset.checked = 'true';
         if (b.type !== 'hr') {
           node.replaceChildren();
-          appendInline(node, parseInline(b.text));
+          appendInline(node, linkUrls(parseInline(b.text)));
         }
         last.after(node);
         last = node;
@@ -1242,14 +1342,19 @@ export function createRichEditor(host, { labelId, onInput, onHistory, palette } 
     });
   });
 
-  // Links in the editor do not navigate; Ctrl+click opens them.
+  // A click on a link opens it in a new tab, also while editing. Selecting its text with the
+  // mouse does not, and the second click of a double click does not open it again.
+  let pressedAt = null;
+  root.addEventListener('mousedown', (event) => { pressedAt = [event.clientX, event.clientY]; });
   root.addEventListener('click', (event) => {
     const a = event.target.closest && event.target.closest('a');
     if (!a) return;
     event.preventDefault();
-    if ((event.ctrlKey || event.metaKey) && safeHref(a.getAttribute('href'))) {
-      window.open(a.getAttribute('href'), '_blank', 'noopener');
-    }
+    const range = selectionRange();
+    const dragged = pressedAt && Math.hypot(event.clientX - pressedAt[0], event.clientY - pressedAt[1]) > 4;
+    if (event.detail > 1 || dragged || (range && !range.collapsed)) return;
+    const href = safeHref(a.getAttribute('href'));
+    if (href) window.open(href, '_blank', 'noopener,noreferrer');
   });
 
   document.addEventListener('selectionchange', () => {

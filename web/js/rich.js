@@ -159,6 +159,46 @@ export function safeImageSrc(url) {
   return /^https?:/i.test(href) ? href : '';
 }
 
+// Web addresses written in plain text: [{ start, end, href }]. Punctuation after an address
+// is not part of it; a closing bracket is, but only when its pair is inside the address.
+export function findUrls(text) {
+  const found = [];
+  const re = /https?:\/\/[^\s<>"«»“”]+/gi;
+  let m = re.exec(text);
+  while (m) {
+    let url = m[0];
+    while (url) {
+      const last = url[url.length - 1];
+      const open = { ')': '(', ']': '[', '}': '{' }[last];
+      const extra = open ? url.split(last).length > url.split(open).length : /[.,;:!?'’…*`]/.test(last);
+      if (!extra) break;
+      url = url.slice(0, -1);
+    }
+    const href = safeHref(url);
+    if (href) found.push({ start: m.index, end: m.index + url.length, href });
+    m = re.exec(text);
+  }
+  return found;
+}
+
+// Turns addresses in the text of parsed inline nodes into links (not inside links or code).
+export function linkUrls(nodes) {
+  return nodes.flatMap((node) => {
+    if (node.t === 'text') {
+      const out = [];
+      let from = 0;
+      findUrls(node.v).forEach(({ start, end, href }) => {
+        if (start > from) out.push({ t: 'text', v: node.v.slice(from, start) });
+        out.push({ t: 'a', href, c: [{ t: 'text', v: node.v.slice(start, end) }] });
+        from = end;
+      });
+      if (from < node.v.length) out.push({ t: 'text', v: node.v.slice(from) });
+      return out;
+    }
+    return node.c && node.t !== 'a' ? [{ ...node, c: linkUrls(node.c) }] : [node];
+  });
+}
+
 function unescapeText(s) {
   return s.replace(/\\([!-/:-@[-`{-~])/g, '$1');
 }
