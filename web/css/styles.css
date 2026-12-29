@@ -425,9 +425,11 @@ img.avatar { object-fit: cover; background: var(--border); }
 }
 
 /* Rich note text: shared by the note view and the editor */
-/* --mark-mid: the middle of the lowercase letters of the first line (Montserrat, line-height 1.55);
-   bullets and checkboxes are centred on it, so they stand level with the text */
-.rich { line-height: 1.55; overflow-wrap: anywhere; --mark-mid: 0.86em; }
+/* --mark-mid: the middle of the capital letters of the first line (Montserrat, line-height 1.55);
+   bullets and checkboxes are centred on it, so they stand level with the text. Measured on screen at
+   100–200% scale: the browser rounds the baseline up, most of all at Windows' 125%, so it is a little
+   less than the font's own 0.78em */
+.rich { line-height: 1.55; overflow-wrap: anywhere; --mark-mid: 0.735em; }
 .rich .blk { position: relative; white-space: pre-wrap; min-height: 1.55em; }
 .rich .blk[hidden] { display: none; }
 .rich .blk[data-indent="1"] { margin-left: 1.5em; }
@@ -462,7 +464,8 @@ img.avatar { object-fit: cover; background: var(--border); }
 /* Checklists */
 .rich .blk[data-type="todo"] { padding-left: 1.6em; }
 .rich .todo-box {
-  position: absolute; left: 0.1em; top: var(--mark-mid); transform: translateY(-50%); width: 0.95em; height: 0.95em; margin: 0;
+  /* font-size: a checkbox has its own by default, and em here must be the text's */
+  position: absolute; left: 0.08em; top: calc(var(--mark-mid) - 0.396em); width: 0.792em; height: 0.792em; margin: 0; font-size: inherit;
   /* Drawn like the box in the editor (a native checkbox sits higher than its box and differs between systems) */
   appearance: none; -webkit-appearance: none; border: 1.5px solid var(--icon); border-radius: 3px; background: var(--input-bg);
   cursor: pointer;
@@ -586,7 +589,7 @@ img.avatar { object-fit: cover; background: var(--border); }
 }
 .rich-editor[contenteditable="false"] { opacity: 0.6; }
 .rich-editor .blk[data-type="todo"]::before {
-  content: ""; position: absolute; left: 0.1em; top: var(--mark-mid); transform: translateY(-50%); width: 0.95em; height: 0.95em;
+  content: ""; position: absolute; left: 0.1em; top: calc(var(--mark-mid) - 0.475em - 1.5px); width: 0.95em; height: 0.95em;
   border: 1.5px solid var(--icon); border-radius: 3px; background: var(--input-bg); cursor: pointer;
 }
 .rich-editor .blk[data-type="todo"][data-checked="true"]::before {
