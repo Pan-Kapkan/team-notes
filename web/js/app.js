@@ -3,7 +3,7 @@ import {
   signIn, closeSession, bootstrap, saveNote, deleteNote, setNotePinned, reorderNotes, moveNote, setNoteDeadline, setNoteColor,
   saveFolder, deleteFolder, reorderFolders, setGeneralFolderName, listNoteVersions,
   listTeam, prefetchTeam, getProfile, updateProfile, savePalettes, saveView, listScores, submitScore,
-  sendFeedback, listFeedback, setFeedbackStatus, getFeedbackFile, listMarks,
+  sendFeedback, listFeedback, setFeedbackStatus, getFeedbackFile, deleteFeedback, listMarks,
   ApiError,
 } from './api.js';
 import { renderRich, toggleTodo } from './rich.js';
@@ -535,12 +535,14 @@ function selectTab(name, email = null) {
   document.body.dataset.tab = name;
   updateBucket();
   window.dispatchEvent(new Event('resize')); // the page column width depends on the tab
-  document.querySelectorAll('#main-tabs .tab').forEach((btn) => {
-    const active = btn.dataset.tab === name;
+  document.querySelectorAll('#main-tabs .tab[data-tab]').forEach((btn) => {
+    // In someone's profile the tab with their nick is the active one, not «Команда».
+    const active = btn.dataset.tab === name && !state.profileEmail;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-current', active ? 'page' : 'false');
   });
   TABS.forEach((t) => { $(`tab-${t}`).hidden = t !== name; });
+  setPersonTab(state.profileEmail ? knownName(state.profileEmail) : null);
   requestAnimationFrame(updateStickyHeights);
   const hash = routeHash(name, state.profileEmail);
   if (location.hash !== hash) history.replaceState(null, '', hash);
@@ -552,6 +554,22 @@ function selectTab(name, email = null) {
     showTeamList();
     showMargins(TEAM_BOARD); // «Команда» has margins too, around the team photo
   }
+}
+
+// The tab after «Команда» while someone's profile is open: their nick (null hides it).
+function setPersonTab(name) {
+  const tab = $('tab-person');
+  tab.hidden = name === null;
+  tab.textContent = name || '';
+  tab.title = name || '';
+  tab.classList.toggle('active', name !== null);
+}
+
+// The nick of a person by public id or email, from what is already on the device.
+function knownName(key) {
+  if (isMe(key)) return state.user.name || '';
+  const person = (state.team || []).find((p) => p.id === key || p.email === key);
+  return person ? person.name : '';
 }
 
 // The margins of «Команда»: one board for the whole team, without an owner.
@@ -1285,6 +1303,7 @@ function ownProfile() {
 // A profile as colleagues see it: avatar, name, about; then public notes by folder.
 function renderProfile(profile) {
   const { user } = profile;
+  if (state.profileEmail) setPersonTab(user.name || '');
   const card = el('div', 'profile');
   const text = el('div', 'profile-text');
   const name = el('h2', 'profile-name', user.name);
@@ -2760,7 +2779,7 @@ function bindEvents() {
     viewerId: () => (state.user ? state.user.id : ''),
   });
   initFeedback({
-    api: { sendFeedback, listFeedback, setFeedbackStatus, getFeedbackFile },
+    api: { sendFeedback, listFeedback, setFeedbackStatus, getFeedbackFile, deleteFeedback },
     isAdmin: () => Boolean(state.user && state.user.role === 'admin'),
     onSessionError: handleSessionError,
     errorText,
@@ -2774,7 +2793,7 @@ function bindEvents() {
   $('btn-other-account').addEventListener('click', handleSignOut);
   $('btn-retry').addEventListener('click', loadHome);
 
-  document.querySelectorAll('#main-tabs .tab').forEach((btn) => {
+  document.querySelectorAll('#main-tabs .tab[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => selectTab(btn.dataset.tab));
   });
   $('btn-theme').addEventListener('click', toggleTheme);

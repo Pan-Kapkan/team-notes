@@ -298,3 +298,8 @@ export function setFeedbackStatus(id, status) {
 export function getFeedbackFile(id) {
   return call('getFeedbackFile', { id });
 }
+
+// Admins only: deletes a solved or rejected request for good, with its files. -> { id }
+export function deleteFeedback(id) {
+  return call('deleteFeedback', { id });
+}

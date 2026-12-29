@@ -165,3 +165,41 @@ function actionGetFeedbackFile_(user, payload) {
   var data = parts.map(function (r) { return cellText_(cells[r._row - first][0]); }).join('');
   return { id: id, name: meta.name, type: meta.type, data: data };
 }
+
+/**
+ * Action `deleteFeedback` (admins only): { id } -> { id }. Only a solved or rejected request can
+ * be deleted. It is removed for good, with the rows of its files (no soft delete: nothing about
+ * it is kept).
+ */
+function actionDeleteFeedback_(user, payload) {
+  requireAdmin_(user);
+  var id = typeof payload.id === 'string' ? payload.id.trim() : '';
+  return withLock_(function () {
+    var row = readRowsIfAny_('Feedback').filter(function (r) { return cellText_(r.id) === id; })[0];
+    if (!id || !row) throw apiError_('NOT_FOUND', 'Feedback not found');
+    if (toFeedback_(row).status === 'new') throw apiError_('VALIDATION', 'Only solved or rejected feedback can be deleted');
+    var fileRows = readColumns_('FeedbackFiles', ['feedback_id'])
+      .filter(function (r) { return cellText_(r.feedback_id) === id; })
+      .map(function (r) { return r._row; });
+    deleteSheetRows_('FeedbackFiles', fileRows);
+    deleteSheetRows_('Feedback', [row._row]);
+    return { id: id };
+  });
+}
+
+/** Deletes whole rows (bottom up, consecutive rows at once). Call inside withLock_. */
+function deleteSheetRows_(name, rowNumbers) {
+  if (!rowNumbers.length) return;
+  var sheet = findSheet_(name);
+  // A sheet must keep at least one row under its frozen header.
+  if (sheet.getMaxRows() - rowNumbers.length < 2) sheet.insertRowsAfter(sheet.getMaxRows(), 1);
+  var rows = rowNumbers.slice().sort(function (a, b) { return b - a; });
+  for (var i = 0; i < rows.length;) {
+    var end = rows[i];
+    var start = end;
+    while (i + 1 < rows.length && rows[i + 1] === start - 1) { i++; start--; }
+    sheet.deleteRows(start, end - start + 1);
+    i++;
+  }
+  delete rowsMemo_[name];
+}

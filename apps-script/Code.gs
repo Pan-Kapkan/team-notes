@@ -52,7 +52,8 @@ function getActions_() {
     sendFeedback: actionSendFeedback_,
     listFeedback: actionListFeedback_,
     setFeedbackStatus: actionSetFeedbackStatus_,
-    getFeedbackFile: actionGetFeedbackFile_
+    getFeedbackFile: actionGetFeedbackFile_,
+    deleteFeedback: actionDeleteFeedback_
   };
 }
 
